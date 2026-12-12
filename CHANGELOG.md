@@ -7,6 +7,32 @@ Windows anexado.
 
 ## [Não publicado]
 
+## [1.2.0] - 2026-12-12
+
+### Corrigido
+- **Página removida na limpeza não é mais "incompleto".** Quando a
+  limpeza manda uma página para a quarentena `_removidas/` de propósito
+  (banner, propaganda, ícone), o capítulo termina como
+  `Pronto (11 páginas • 1 removida)` e conta como completo. `Incompleto`
+  agora significa só falta real: página que não baixou ou não era imagem
+  válida. O resumo final ganhou a contagem de páginas removidas na
+  limpeza, separada dos incompletos.
+- O manifesto do capítulo passou a registrar as páginas removidas: o
+  cache reconhece capítulo completo mesmo com quarentena, e a retomada
+  não rebaixa nem ressuscita página removida. Manifestos antigos são
+  migrados a partir da quarentena já existente no disco.
+
+### Alterado
+- **Interface redesenhada de verdade:** tema visual próprio
+  (`src/ui/theme.py`) com paleta azul-marinho/violeta/ciano, cabeçalho
+  com nome do app e versão, cartões de seção com cantos arredondados,
+  tipografia hierárquica, botões com hierarquia clara (primário,
+  secundário e perigo), lista de capítulos em linhas-cartão com status
+  em pílula colorida por significado (pronto verde, incompleto âmbar,
+  cancelado cinza, baixando azul) e rodapé com resumo, barra de
+  progresso e ações principais. Nenhuma função foi removida ou mudou de
+  comportamento.
+
 ## [1.1.0] - 2026-12-12
 
 ### Adicionado

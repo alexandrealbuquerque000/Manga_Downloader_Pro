@@ -8,6 +8,12 @@ Correções em relação ao projeto original, conforme a auditoria:
 - manifesto por capítulo impede reaproveitar capítulo incompleto;
 - nomes/caminhos são sanitizados (Windows-safe, sem path traversal);
 - sessão HTTP por thread (``requests.Session`` não é thread-safe).
+
+Semântica do status de cada capítulo (v1.2.0): página removida
+intencionalmente pela limpeza/quarentena (banner, propaganda, ícone)
+**não** torna o capítulo incompleto — ela baixou, foi avaliada e
+descartada de propósito. ``Incompleto`` significa só falta real:
+página que não baixou ou não era imagem válida.
 """
 
 import concurrent.futures
@@ -142,22 +148,41 @@ def extrair_numero_volume(texto):
     return int(achado.group(1)) if achado else None
 
 
-def gravar_manifesto(pasta_capitulo, urls_esperadas, arquivos_ok):
-    """Grava o manifesto do capítulo: URLs esperadas e arquivos conferidos.
+def _registros_de_arquivos(pasta, nomes):
+    """Registros {nome, tamanho} dos arquivos que existem em ``pasta``."""
+    registros = []
+    for nome in sorted(set(nomes or [])):
+        caminho = Path(pasta) / nome
+        if caminho.is_file():
+            registros.append({"nome": nome, "tamanho": caminho.stat().st_size})
+    return registros
 
-    ``arquivos_ok`` é a lista de nomes baixados e validados. O capítulo só
-    é marcado completo se baixou tudo que era esperado.
+
+def gravar_manifesto(pasta_capitulo, urls_esperadas, arquivos_ok,
+                     removidas=None, completo=None):
+    """Grava o manifesto do capítulo: esperadas, mantidas e removidas.
+
+    ``arquivos_ok`` são as páginas mantidas para conversão e ``removidas``
+    as que baixaram mas foram para a quarentena ``_removidas/`` de
+    propósito (banner/propaganda). O capítulo é completo quando toda
+    página esperada está contabilizada — mantida ou removida — e sobrou
+    pelo menos uma página de verdade. ``completo=False`` força o registro
+    parcial (cancelamento), mesmo se a contagem fechar por acaso.
     """
     pasta = Path(pasta_capitulo)
-    arquivos = []
-    for nome in sorted(arquivos_ok):
-        caminho = pasta / nome
-        if caminho.is_file():
-            arquivos.append({"nome": nome, "tamanho": caminho.stat().st_size})
+    arquivos = _registros_de_arquivos(pasta, arquivos_ok)
+    registros_removidas = _registros_de_arquivos(
+        pasta / QUARENTENA_DIRNAME, removidas)
+    contabilizadas = len(arquivos) + len(registros_removidas)
+    if completo is None:
+        completo = (len(arquivos) > 0 and len(urls_esperadas) > 0
+                    and contabilizadas == len(urls_esperadas))
     manifesto = {
         "urls_esperadas": list(urls_esperadas),
         "arquivos": arquivos,
-        "completo": len(arquivos) == len(urls_esperadas) and len(arquivos) > 0,
+        "removidas": registros_removidas,
+        "paginas_removidas": len(registros_removidas),
+        "completo": bool(completo),
     }
     (pasta / MANIFEST_FILENAME).write_text(
         json.dumps(manifesto, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -167,25 +192,30 @@ def gravar_manifesto(pasta_capitulo, urls_esperadas, arquivos_ok):
 def manifesto_confere(pasta_capitulo):
     """True só se há manifesto completo e todos os arquivos batem em tamanho.
 
-    É isso que impede o cache de aceitar capítulo baixado pela metade:
-    pasta com alguns arquivos, sem manifesto válido, é baixada de novo.
+    Confere as páginas mantidas e também as removidas na quarentena: é
+    isso que impede o cache de aceitar capítulo baixado pela metade e de
+    rebaixar (ou ressuscitar) página removida de propósito.
     """
     pasta = Path(pasta_capitulo)
-    caminho_manifesto = pasta / MANIFEST_FILENAME
-    if not caminho_manifesto.is_file():
+    manifesto = _ler_manifesto(pasta)
+    if not manifesto or not manifesto.get("completo"):
         return False
-    try:
-        manifesto = json.loads(caminho_manifesto.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as erro:
-        logger.warning("Manifesto ilegível em %s: %s", pasta, erro)
+    arquivos = manifesto.get("arquivos", [])
+    removidas = manifesto.get("removidas", [])
+    urls = manifesto.get("urls_esperadas", [])
+    if not arquivos:
         return False
-    if not manifesto.get("completo"):
+    if urls and len(arquivos) + len(removidas) != len(urls):
         return False
-    for item in manifesto.get("arquivos", []):
+    for item in arquivos:
         caminho = pasta / item.get("nome", "")
         if not caminho.is_file() or caminho.stat().st_size != item.get("tamanho"):
             return False
-    return bool(manifesto.get("arquivos"))
+    for item in removidas:
+        caminho = pasta / QUARENTENA_DIRNAME / item.get("nome", "")
+        if not caminho.is_file() or caminho.stat().st_size != item.get("tamanho"):
+            return False
+    return True
 
 
 def _ler_manifesto(pasta_capitulo):
@@ -498,49 +528,83 @@ class MangaEngine:
         return False
 
     def _baixar_capitulo(self, item, pasta_capitulo, cancel_event=None):
-        """Baixa o capítulo conferindo cada página; devolve (ok, total).
+        """Baixa o capítulo conferindo cada página e devolve o resultado.
+
+        O retorno distingue o que a interface precisa saber:
+
+        - ``mantidas``: páginas aproveitadas para conversão;
+        - ``removidas``: páginas que baixaram, mas a limpeza mandou para a
+          quarentena de propósito (banner/propaganda) — não é falha;
+        - ``falhas``: páginas que faltaram de verdade (erro de download ou
+          conteúdo que não era imagem);
+        - ``total``: páginas esperadas.
 
         Reaproveita o cache se o manifesto conferir por completo. Se uma
         tentativa anterior parou no meio (cancelamento/falha), retoma do
-        manifesto: páginas já baixadas e conferidas não são baixadas de
-        novo. Com ``cancel_event`` acionado, para entre páginas, grava o
+        manifesto: página mantida ou já removida não é baixada de novo.
+        Com ``cancel_event`` acionado, para entre páginas, grava o
         manifesto parcial (nunca marca completo) e devolve a contagem do
         que concluiu.
         """
         pasta = Path(pasta_capitulo)
         pasta.mkdir(parents=True, exist_ok=True)
+
+        def resultado(mantidas, removidas, falhas, total):
+            return {"mantidas": mantidas, "removidas": removidas,
+                    "falhas": falhas, "total": total}
+
         if manifesto_confere(pasta):
             manifesto = _ler_manifesto(pasta)
-            total = len(manifesto["arquivos"])
+            mantidas = len(manifesto.get("arquivos", []))
+            removidas = len(manifesto.get("removidas", []))
+            total = len(manifesto.get("urls_esperadas", [])) or mantidas + removidas
             logger.info("Capítulo reaproveitado do cache (manifesto confere): %s", pasta.name)
-            return total, total
+            return resultado(mantidas, removidas, 0, total)
 
         def cancelado():
             return cancel_event is not None and cancel_event.is_set()
 
-        # Retomada: URLs e páginas boas da tentativa anterior, se houver.
+        # Retomada: URLs, páginas mantidas e páginas já removidas da
+        # tentativa anterior, se houver. A quarentena também é consultada
+        # direto no disco, para migrar manifestos antigos (anteriores à
+        # v1.2.0) que não registravam as removidas.
         anterior = _ler_manifesto(pasta) or {}
         urls = list(anterior.get("urls_esperadas") or [])
-        ja_baixadas = {}
+        ja_mantidas = set()
         for registro in anterior.get("arquivos", []):
             nome = registro.get("nome", "")
             arquivo = pasta / nome
             if nome and arquivo.is_file() and arquivo.stat().st_size == registro.get("tamanho"):
-                ja_baixadas[nome] = True
+                ja_mantidas.add(nome)
+        ja_removidas = set()
+        for registro in anterior.get("removidas", []):
+            nome = registro.get("nome", "")
+            arquivo = pasta / QUARENTENA_DIRNAME / nome
+            if nome and arquivo.is_file() and arquivo.stat().st_size == registro.get("tamanho"):
+                ja_removidas.add(nome)
 
         if not urls:
             if cancelado():
-                return 0, 0
+                return resultado(0, 0, 0, 0)
             urls = self._extrair_urls_imagens(item)
         if not urls:
             logger.error("Nenhuma imagem encontrada em %s", item["url"])
-            gravar_manifesto(pasta, [], [])
-            return 0, 0
+            gravar_manifesto(pasta, [], [], completo=False)
+            return resultado(0, 0, 0, 0)
 
         nomes = [f"{indice:04d}.jpg" for indice in range(1, len(urls) + 1)]
-        resultados = {nome: True for nome in ja_baixadas if nome in nomes}
+        ja_mantidas &= set(nomes)
+        ja_removidas &= set(nomes)
+        # Migração: página esperada que já está na quarentena foi removida
+        # de propósito numa tentativa anterior; não rebaixar nem ressuscitar.
+        for nome in nomes:
+            if nome not in ja_mantidas and (pasta / QUARENTENA_DIRNAME / nome).is_file():
+                ja_removidas.add(nome)
+        ja_mantidas -= ja_removidas
+
+        resultados = {}
         pendentes = [(url, nome) for url, nome in zip(urls, nomes)
-                     if nome not in resultados]
+                     if nome not in ja_mantidas and nome not in ja_removidas]
 
         if pendentes and not cancelado():
             # Baixa em paralelo e CONFERE o resultado de cada future.
@@ -564,22 +628,36 @@ class MangaEngine:
                         for outro in futuros:
                             outro.cancel()
 
-        arquivos_ok = sorted(
-            nome for nome, ok in resultados.items()
-            if ok and (pasta / nome).is_file())
-        if cancelado():
-            # Manifesto parcial e honesto: retomar depois continua daqui.
-            gravar_manifesto(pasta, urls, arquivos_ok)
-            logger.info("Capítulo cancelado com %s/%s páginas: %s",
-                        len(arquivos_ok), len(urls), pasta.name)
-            return len(arquivos_ok), len(urls)
+        baixadas = sorted(
+            ja_mantidas | {nome for nome, ok in resultados.items()
+                           if ok and (pasta / nome).is_file()})
+        falhas_reais = sum(1 for ok in resultados.values() if not ok)
+        contabilizadas = len(baixadas) + len(ja_removidas)
 
-        # Limpeza em quarentena só com o download encerrado; o manifesto
-        # registra as páginas que ficaram (as válidas para conversão).
-        self.clean_chapter_images(pasta)
-        arquivos_ok = [nome for nome in arquivos_ok if (pasta / nome).is_file()]
-        gravar_manifesto(pasta, urls, arquivos_ok)
-        return len(arquivos_ok), len(urls)
+        if cancelado() and contabilizadas < len(urls):
+            # Manifesto parcial e honesto: retomar depois continua daqui.
+            gravar_manifesto(pasta, urls, baixadas,
+                             removidas=sorted(ja_removidas), completo=False)
+            logger.info("Capítulo cancelado com %s/%s páginas: %s",
+                        contabilizadas, len(urls), pasta.name)
+            return resultado(len(baixadas), len(ja_removidas),
+                             falhas_reais, len(urls))
+
+        # Limpeza em quarentena só com o download encerrado. O que ela
+        # remove é decisão intencional, não falta: sai de "mantidas" e
+        # entra em "removidas", sem virar capítulo incompleto.
+        movidas = set(self.clean_chapter_images(pasta)) & set(nomes)
+        removidas = ja_removidas | movidas
+        mantidas = [nome for nome in baixadas
+                    if nome not in removidas and (pasta / nome).is_file()]
+        falhas = len(urls) - len(mantidas) - len(removidas)
+        gravar_manifesto(pasta, urls, mantidas, removidas=sorted(removidas))
+        if movidas:
+            logger.info(
+                "Limpeza removeu %s página(s) de propósito em %s "
+                "(quarentena %s/); capítulo segue completo se nada faltou.",
+                len(movidas), pasta.name, QUARENTENA_DIRNAME)
+        return resultado(len(mantidas), len(removidas), falhas, len(urls))
 
     # ------------------------------------------------------------------
     # Fila completa: agrupa por volume, baixa e converte
@@ -590,8 +668,12 @@ class MangaEngine:
         """Processa a fila e devolve o resumo da execução.
 
         O status de cada capítulo reporta a contagem real de páginas:
-        ``Pronto (12/12)``, ``Incompleto (10/12)`` ou ``Cancelado (5/12)``
-        — nunca um "pronto" genérico escondendo página faltante. Com
+        ``Pronto (12 páginas)``, ``Pronto (11 páginas • 1 removida)``,
+        ``Incompleto (10/12)`` ou ``Cancelado (5/12)`` — nunca um
+        "pronto" genérico escondendo página faltante. Página removida de
+        propósito pela limpeza não é incompleto; incompleto é só falta
+        real de download. O resumo traz ``paginas_removidas`` com o total
+        removido intencionalmente. Com
         ``cancel_event`` acionado, para entre capítulos (e entre páginas,
         dentro do capítulo), não gera arquivo final do volume interrompido
         e o resumo traz quantos capítulos concluíram antes do cancelamento.
@@ -616,7 +698,7 @@ class MangaEngine:
         total_capitulos = len(queue)
         processados = 0
         resumo = {"capitulos": total_capitulos, "completos": 0,
-                  "incompletos": 0, "cancelados": 0}
+                  "incompletos": 0, "cancelados": 0, "paginas_removidas": 0}
 
         def cancelado():
             return cancel_event is not None and cancel_event.is_set()
@@ -635,22 +717,39 @@ class MangaEngine:
                 status_callback(item["gui_id"], "Baixando...",
                                 processados / total_capitulos if total_capitulos else 1.0)
                 try:
-                    ok, total = self._baixar_capitulo(item, pasta_capitulo,
-                                                      cancel_event=cancel_event)
+                    resultado = self._baixar_capitulo(
+                        item, pasta_capitulo, cancel_event=cancel_event)
                 except Exception as erro:
                     logger.error("Erro no capítulo %s: %s", item["url"], erro)
-                    ok, total = 0, 0
+                    resultado = {"mantidas": 0, "removidas": 0,
+                                 "falhas": 0, "total": 0}
                 processados += 1
-                if cancelado() and not (total > 0 and ok == total):
+                mantidas = resultado["mantidas"]
+                removidas = resultado["removidas"]
+                falhas = resultado["falhas"]
+                total = resultado["total"]
+                resumo["paginas_removidas"] += removidas
+                completo = total > 0 and mantidas > 0 and falhas == 0
+                if cancelado() and not completo:
                     resumo["cancelados"] += 1
-                    mensagem = f"Cancelado ({ok}/{total})"
+                    mensagem = f"Cancelado ({mantidas + removidas}/{total})"
                     logger.info("Capítulo %s %s.", item["name"], mensagem)
-                elif total > 0 and ok == total:
+                elif completo:
+                    # Removida de propósito não é falta: capítulo completo,
+                    # com a remoção dita explicitamente no status.
                     resumo["completos"] += 1
-                    mensagem = f"Pronto ({ok}/{total})"
+                    rotulo = "página" if mantidas == 1 else "páginas"
+                    mensagem = f"Pronto ({mantidas} {rotulo}"
+                    if removidas:
+                        rotulo_removida = "removida" if removidas == 1 else "removidas"
+                        mensagem += f" • {removidas} {rotulo_removida}"
+                    mensagem += ")"
                 else:
                     resumo["incompletos"] += 1
-                    mensagem = f"Incompleto ({ok}/{total})"
+                    mensagem = f"Incompleto ({mantidas}/{total})"
+                    if removidas:
+                        rotulo_removida = "removida" if removidas == 1 else "removidas"
+                        mensagem += f" • {removidas} {rotulo_removida}"
                     logger.warning("Capítulo %s terminou %s.", item["name"], mensagem)
                 status_callback(item["gui_id"], mensagem,
                                 processados / total_capitulos if total_capitulos else 1.0)

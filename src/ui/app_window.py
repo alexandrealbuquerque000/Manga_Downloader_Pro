@@ -1,14 +1,19 @@
-"""Janela principal do Manga_Downloader_Pro (CustomTkinter, modo escuro).
+"""Janela principal do Manga_Downloader_Pro (CustomTkinter).
 
-Mantém todas as funções da interface original: presets de dispositivo,
-análise de links, atribuição de volume/capa, seleção total/por faixa,
-download da fila e conversão de pastas locais. O status de cada capítulo
-mostra a contagem real de páginas (ex.: ``Incompleto (10/12)``).
+Redesenho visual da v1.2.0: tema próprio (``src/ui/theme.py``) com
+cabeçalho da marca e versão, cartões de seção com cantos arredondados,
+hierarquia clara de botões (primário violeta, secundário com borda,
+perigo em contorno vermelho), lista de capítulos em linhas-cartão com
+status em pílula colorida por significado e rodapé com progresso,
+resumo e ações principais.
 
-Novidades da v1.1.0: preferências persistentes (preset, ajustes, pasta de
-saída e últimos metadados), botão Cancelar com retomada pelo manifesto,
-escolha/abertura da pasta de saída e metadados opcionais (autor, gênero,
-ano) na barra lateral.
+Todas as funções seguem as mesmas: presets de dispositivo, análise de
+links, atribuição de volume/capa, seleção total/por faixa, download da
+fila com cancelamento e retomada, pasta de saída, metadados opcionais,
+preferências persistentes e conversão de pastas locais. O status de
+cada capítulo distingue página removida de propósito (``Pronto (11
+páginas • 1 removida)``, verde) de falta real (``Incompleto (10/12)``,
+âmbar).
 """
 
 import os
@@ -21,6 +26,7 @@ from src.core.config import (
     APP_GEOMETRY,
     APP_MIN_SIZE,
     APP_TITLE,
+    APP_VERSION,
     DEFAULT_DOWNLOAD_DIR,
     DEVICE_PRESETS,
 )
@@ -28,18 +34,20 @@ from src.core.engine import MangaEngine
 from src.core.paths import abrir_pasta
 from src.core.preferences import carregar_preferencias, salvar_preferencias
 from src.core.logger import logger
+from src.ui import theme
 
 ctk.set_appearance_mode("Dark")
 
 
 class MangaApp(ctk.CTk):
-    """Janela principal: opções na lateral, capítulos e ações na área central."""
+    """Janela principal: cabeçalho, opções na lateral, capítulos e rodapé."""
 
     def __init__(self):
         super().__init__()
-        self.title(APP_TITLE)
+        self.title(f"{APP_TITLE} v{APP_VERSION}")
         self.geometry(APP_GEOMETRY)
         self.minsize(*APP_MIN_SIZE)
+        self.configure(fg_color=theme.FUNDO)
         self.engine = MangaEngine()
         self.widgets = []
         self.info = {}
@@ -48,206 +56,409 @@ class MangaApp(ctk.CTk):
         self.cancel_event = threading.Event()
         self._pronto = False  # só salva preferências depois de montar a tela
 
+        # Grade geral: cabeçalho / conteúdo (lateral + principal) / rodapé.
         self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
+        self._montar_cabecalho()
         self._montar_sidebar()
         self._montar_area_principal()
+        self._montar_rodape()
         self._aplicar_preferencias()
         self._pronto = True
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
     # ------------------------------------------------------------------
-    # Construção da interface
+    # Peças visuais reutilizáveis (cartão, seção, botão, campo)
+    # ------------------------------------------------------------------
+    def _cartao(self, pai, **kwargs):
+        """Cartão de seção: superfície em camada, borda sutil, canto redondo."""
+        return ctk.CTkFrame(
+            pai, fg_color=theme.SUPERFICIE, border_width=1,
+            border_color=theme.BORDA, corner_radius=theme.RAIO_CARTAO,
+            **kwargs)
+
+    def _titulo_secao(self, pai, texto, descricao=None, linha=None,
+                      largura_descricao=300):
+        """Título de seção em ciano, com descrição curta opcional abaixo.
+
+        Sem ``linha`` usa pack (cartões da lateral); com ``linha`` usa grid
+        naquela linha (cartões da área principal, que são gradeados).
+        """
+        titulo = ctk.CTkLabel(pai, text=texto.upper(), font=theme.FONTE_SECAO,
+                              text_color=theme.CIANO)
+        rotulo_descricao = None
+        if descricao:
+            rotulo_descricao = ctk.CTkLabel(
+                pai, text=descricao, font=theme.FONTE_PEQUENA,
+                text_color=theme.TEXTO_SUAVE, wraplength=520, justify="left")
+        if linha is None:
+            titulo.pack(anchor="w", padx=theme.ESPACO,
+                        pady=(theme.ESPACO, 2))
+            if rotulo_descricao is not None:
+                rotulo_descricao.configure(wraplength=largura_descricao)
+                rotulo_descricao.pack(
+                    anchor="w", padx=theme.ESPACO,
+                    pady=(0, theme.ESPACO_PEQUENO))
+        else:
+            titulo.grid(row=linha, column=0, columnspan=2, sticky="w",
+                        padx=theme.ESPACO, pady=(theme.ESPACO, 2))
+            if rotulo_descricao is not None:
+                rotulo_descricao.grid(
+                    row=linha + 1, column=0, columnspan=2, sticky="w",
+                    padx=theme.ESPACO, pady=(0, theme.ESPACO_PEQUENO))
+
+    def _botao(self, pai, texto, comando, tipo="secundario", altura=34,
+               fonte=None, **kwargs):
+        """Botão com a hierarquia do tema: primário, secundário ou perigo."""
+        return ctk.CTkButton(
+            pai, text=texto, command=comando, height=altura,
+            corner_radius=theme.RAIO_CONTROLE,
+            font=fonte or theme.FONTE_BOTAO,
+            **theme.estilo_botao(tipo), **kwargs)
+
+    def _campo(self, pai, placeholder="", altura=36, **kwargs):
+        """Campo de entrada com as cores do tema."""
+        return ctk.CTkEntry(
+            pai, placeholder_text=placeholder, height=altura,
+            corner_radius=theme.RAIO_CONTROLE, font=theme.FONTE_TEXTO,
+            **theme.estilo_campo(), **kwargs)
+
+    def _combo(self, pai, valores, comando=None):
+        """Combobox com as cores do tema, inclusive a lista suspensa."""
+        return ctk.CTkComboBox(
+            pai, values=valores, command=comando, height=36,
+            corner_radius=theme.RAIO_CONTROLE, font=theme.FONTE_TEXTO,
+            button_color=theme.ACENTO, button_hover_color=theme.ACENTO_HOVER,
+            dropdown_fg_color=theme.SUPERFICIE_2,
+            dropdown_hover_color=theme.SUPERFICIE_3,
+            dropdown_text_color=theme.TEXTO,
+            **theme.estilo_campo(com_placeholder=False))
+
+    def _segmentado(self, pai, valores, variavel):
+        """Botão segmentado com seleção no violeta da marca."""
+        return ctk.CTkSegmentedButton(
+            pai, values=valores, variable=variavel, height=34,
+            corner_radius=theme.RAIO_CONTROLE, font=theme.FONTE_PEQUENA,
+            fg_color=theme.SUPERFICIE_2, selected_color=theme.ACENTO,
+            selected_hover_color=theme.ACENTO_HOVER,
+            unselected_color=theme.SUPERFICIE_2,
+            unselected_hover_color=theme.SUPERFICIE_3,
+            text_color=theme.TEXTO, text_color_disabled=theme.TEXTO_SUAVE)
+
+    def _checkbox(self, pai, texto, variavel, **kwargs):
+        """Checkbox com marca no violeta da marca."""
+        return ctk.CTkCheckBox(
+            pai, text=texto, variable=variavel, font=theme.FONTE_TEXTO,
+            text_color=theme.TEXTO, text_color_disabled=theme.TEXTO_SUAVE,
+            fg_color=theme.ACENTO,
+            hover_color=theme.ACENTO_HOVER, border_color=theme.BORDA,
+            checkbox_width=20, checkbox_height=20,
+            corner_radius=6, **kwargs)
+
+    # ------------------------------------------------------------------
+    # Cabeçalho da marca
+    # ------------------------------------------------------------------
+    def _montar_cabecalho(self):
+        """Faixa superior: marca, nome do app, subtítulo e pílula de versão."""
+        cabecalho = ctk.CTkFrame(self, fg_color="transparent")
+        cabecalho.grid(row=0, column=0, columnspan=2, sticky="ew",
+                       padx=theme.ESPACO, pady=(theme.ESPACO, 4))
+        cabecalho.grid_columnconfigure(1, weight=1)
+
+        # Selo da marca: quadrado arredondado violeta com a inicial.
+        ctk.CTkLabel(cabecalho, text="M", width=46, height=46,
+                     corner_radius=13, fg_color=theme.ACENTO,
+                     text_color=theme.ACENTO_TEXTO,
+                     font=(theme.FONTE, 22, "bold")).grid(
+            row=0, column=0, rowspan=2, padx=(0, theme.ESPACO))
+        ctk.CTkLabel(cabecalho, text=APP_TITLE, font=theme.FONTE_TITULO,
+                     text_color=theme.TEXTO).grid(
+            row=0, column=1, sticky="sw")
+        ctk.CTkLabel(
+            cabecalho,
+            text="Baixe capítulos e converta para EPUB, PDF e CBZ — "
+                 "otimizados para o seu aparelho.",
+            font=theme.FONTE_SUBTITULO,
+            text_color=theme.TEXTO_SUAVE).grid(row=1, column=1, sticky="nw")
+        ctk.CTkLabel(cabecalho, text=f"v{APP_VERSION}", width=64, height=28,
+                     corner_radius=theme.RAIO_PILULA,
+                     fg_color=theme.SUPERFICIE_2, text_color=theme.CIANO,
+                     font=theme.FONTE_ROTULO).grid(row=0, column=2, rowspan=2)
+
+    # ------------------------------------------------------------------
+    # Barra lateral: cartões de aparelho, saída, imagem, metadados e pasta
     # ------------------------------------------------------------------
     def _montar_sidebar(self):
-        """Barra lateral com preset, formato e ajustes visuais."""
-        self.sidebar = ctk.CTkScrollableFrame(self, width=340, corner_radius=0)
-        self.sidebar.grid(row=0, column=0, rowspan=2, sticky="nsew", padx=10, pady=10)
+        """Barra lateral rolável com os cartões de configuração."""
+        self.sidebar = ctk.CTkScrollableFrame(
+            self, width=348, fg_color="transparent",
+            scrollbar_button_color=theme.SUPERFICIE_3,
+            scrollbar_button_hover_color=theme.BORDA)
+        self.sidebar.grid(row=1, column=0, sticky="nsew",
+                          padx=(theme.ESPACO, 4), pady=theme.ESPACO_PEQUENO)
 
-        self._rotulo_sidebar("📱 Perfil do aparelho")
+        # --- Cartão: perfil do aparelho -------------------------------
+        cartao = self._cartao(self.sidebar)
+        cartao.pack(fill="x", pady=(0, theme.ESPACO_PEQUENO))
+        self._titulo_secao(cartao, "Perfil do aparelho",
+                           "O preset ajusta formato, resolução e leitura.")
         self.presets = DEVICE_PRESETS
-        self.combo_dev = ctk.CTkComboBox(
-            self.sidebar, values=list(self.presets.keys()),
-            command=self._on_device_change)
-        self.combo_dev.pack(pady=5, padx=15, fill="x")
+        self.combo_dev = self._combo(
+            cartao, list(self.presets.keys()), self._on_device_change)
+        self.combo_dev.pack(fill="x", padx=theme.ESPACO, pady=(2, 6))
 
-        fr_res = ctk.CTkFrame(self.sidebar, fg_color="transparent")
-        fr_res.pack(fill="x", padx=15, pady=2)
-        self.entry_w = ctk.CTkEntry(fr_res, width=70, placeholder_text="Largura")
-        self.entry_w.pack(side="left", padx=(0, 5))
-        ctk.CTkLabel(fr_res, text="x").pack(side="left")
-        self.entry_h = ctk.CTkEntry(fr_res, width=70, placeholder_text="Altura")
-        self.entry_h.pack(side="left", padx=(5, 0))
+        fr_res = ctk.CTkFrame(cartao, fg_color="transparent")
+        fr_res.pack(fill="x", padx=theme.ESPACO, pady=(0, theme.ESPACO))
+        fr_res.grid_columnconfigure((0, 2), weight=1)
+        self.entry_w = self._campo(fr_res, "Largura")
+        self.entry_w.grid(row=0, column=0, sticky="ew")
+        ctk.CTkLabel(fr_res, text="×", font=theme.FONTE_TEXTO,
+                     text_color=theme.TEXTO_SUAVE).grid(
+            row=0, column=1, padx=6)
+        self.entry_h = self._campo(fr_res, "Altura")
+        self.entry_h.grid(row=0, column=2, sticky="ew")
 
-        self._rotulo_sidebar("📂 Formato de saída")
-        self.combo_fmt = ctk.CTkComboBox(
-            self.sidebar, values=["epub", "pdf", "cbz"],
-            command=lambda _v: self._salvar_preferencias())
-        self.combo_fmt.pack(pady=5, padx=15, fill="x")
+        # --- Cartão: formato e leitura --------------------------------
+        cartao = self._cartao(self.sidebar)
+        cartao.pack(fill="x", pady=theme.ESPACO_PEQUENO)
+        self._titulo_secao(cartao, "Formato de saída")
+        self.combo_fmt = self._combo(
+            cartao, ["epub", "pdf", "cbz"],
+            lambda _v: self._salvar_preferencias())
+        self.combo_fmt.pack(fill="x", padx=theme.ESPACO, pady=(2, 6))
 
-        self._rotulo_sidebar("📖 Página dupla")
+        self._titulo_secao(cartao, "Página dupla")
         self.var_double_page = ctk.StringVar(value="Rotacionar")
-        self.seg_double_page = ctk.CTkSegmentedButton(
-            self.sidebar, values=["Dividir", "Rotacionar", "Manter"],
-            variable=self.var_double_page)
-        self.seg_double_page.pack(pady=4, padx=15, fill="x")
+        self.seg_double_page = self._segmentado(
+            cartao, ["Dividir", "Rotacionar", "Manter"], self.var_double_page)
+        self.seg_double_page.pack(fill="x", padx=theme.ESPACO, pady=(2, 6))
 
-        self._rotulo_sidebar("🔍 Redimensionamento")
+        self._titulo_secao(cartao, "Redimensionamento")
         self.var_resize_mode = ctk.StringVar(value="Keep")
-        self.seg_resize_mode = ctk.CTkSegmentedButton(
-            self.sidebar, values=["Keep", "Stretch", "Zoom"],
-            variable=self.var_resize_mode)
-        self.seg_resize_mode.pack(pady=4, padx=15, fill="x")
+        self.seg_resize_mode = self._segmentado(
+            cartao, ["Keep", "Stretch", "Zoom"], self.var_resize_mode)
+        self.seg_resize_mode.pack(
+            fill="x", padx=theme.ESPACO, pady=(2, theme.ESPACO))
 
-        self._rotulo_sidebar("⚙️ Ajustes visuais finos")
+        # --- Cartão: ajustes visuais ----------------------------------
+        cartao = self._cartao(self.sidebar)
+        cartao.pack(fill="x", pady=theme.ESPACO_PEQUENO)
+        self._titulo_secao(cartao, "Ajustes visuais")
         self.var_rtl = ctk.BooleanVar(value=True)
-        self.chk_rtl = ctk.CTkCheckBox(
-            self.sidebar, text="Leitura oriental (RTL)", variable=self.var_rtl)
-        self.chk_rtl.pack(pady=4, padx=15, anchor="w")
+        self.chk_rtl = self._checkbox(
+            cartao, "Leitura oriental (RTL)", self.var_rtl)
+        self.chk_rtl.pack(anchor="w", padx=theme.ESPACO, pady=4)
         self.var_autocrop = ctk.BooleanVar(value=True)
-        self.chk_autocrop = ctk.CTkCheckBox(
-            self.sidebar, text="Auto-crop (remover bordas)", variable=self.var_autocrop)
-        self.chk_autocrop.pack(pady=4, padx=15, anchor="w")
+        self.chk_autocrop = self._checkbox(
+            cartao, "Auto-crop (remover bordas)", self.var_autocrop)
+        self.chk_autocrop.pack(anchor="w", padx=theme.ESPACO, pady=4)
         self.var_gray = ctk.BooleanVar(value=True)
-        self.chk_gray = ctk.CTkCheckBox(
-            self.sidebar, text="Forçar tons de cinza", variable=self.var_gray)
-        self.chk_gray.pack(pady=4, padx=15, anchor="w")
+        self.chk_gray = self._checkbox(
+            cartao, "Forçar tons de cinza", self.var_gray)
+        self.chk_gray.pack(anchor="w", padx=theme.ESPACO, pady=4)
 
         self.lbl_contrast_val = self._slider_sidebar(
-            "Contraste (1.0 = original):", 1.0, 2.0, 10, 1.2,
+            cartao, "Contraste (1.0 = original)", 1.0, 2.0, 10, 1.2,
             lambda v: f"{v:.1f}")
         self.slider_contrast = self._ultimo_slider
         self.lbl_qual = self._slider_sidebar(
-            "Qualidade da imagem:", 50, 100, 50, 85, lambda v: f"{int(v)}%")
+            cartao, "Qualidade da imagem", 50, 100, 50, 85,
+            lambda v: f"{int(v)}%")
         self.slider_qual = self._ultimo_slider
+        # Respiro inferior do cartão, depois do último slider.
+        ctk.CTkFrame(cartao, fg_color="transparent", height=8).pack()
 
-        # Metadados opcionais: vão para ComicInfo/PDF/EPUB se preenchidos.
-        self._rotulo_sidebar("🏷️ Metadados (opcional)")
-        self.entry_autor = ctk.CTkEntry(
-            self.sidebar, placeholder_text="Autor")
-        self.entry_autor.pack(pady=3, padx=15, fill="x")
-        self.entry_genero = ctk.CTkEntry(
-            self.sidebar, placeholder_text="Gênero (ex.: Ação, Fantasia)")
-        self.entry_genero.pack(pady=3, padx=15, fill="x")
-        self.entry_ano = ctk.CTkEntry(
-            self.sidebar, placeholder_text="Ano (ex.: 2024)")
-        self.entry_ano.pack(pady=3, padx=15, fill="x")
+        # --- Cartão: metadados opcionais ------------------------------
+        cartao = self._cartao(self.sidebar)
+        cartao.pack(fill="x", pady=theme.ESPACO_PEQUENO)
+        self._titulo_secao(cartao, "Metadados (opcional)",
+                           "Autor, gênero e ano vão para o arquivo gerado.")
+        self.entry_autor = self._campo(cartao, "Autor")
+        self.entry_autor.pack(fill="x", padx=theme.ESPACO, pady=3)
+        self.entry_genero = self._campo(cartao, "Gênero (ex.: Ação, Fantasia)")
+        self.entry_genero.pack(fill="x", padx=theme.ESPACO, pady=3)
+        self.entry_ano = self._campo(cartao, "Ano (ex.: 2024)")
+        self.entry_ano.pack(
+            fill="x", padx=theme.ESPACO, pady=(3, theme.ESPACO))
         for entrada in (self.entry_autor, self.entry_genero, self.entry_ano):
             entrada.bind("<FocusOut>", lambda _e: self._salvar_preferencias())
 
-        # Pasta de saída: escolhida uma vez, lembrada nas próximas aberturas.
-        self._rotulo_sidebar("💾 Pasta de saída")
-        self.entry_saida = ctk.CTkEntry(self.sidebar)
-        self.entry_saida.pack(pady=3, padx=15, fill="x")
-        fr_saida = ctk.CTkFrame(self.sidebar, fg_color="transparent")
-        fr_saida.pack(fill="x", padx=15, pady=2)
+        # --- Cartão: pasta de saída e conversão local -----------------
+        cartao = self._cartao(self.sidebar)
+        cartao.pack(fill="x", pady=theme.ESPACO_PEQUENO)
+        self._titulo_secao(cartao, "Pasta de saída",
+                           "Onde os arquivos convertidos são salvos.")
+        self.entry_saida = self._campo(cartao)
+        self.entry_saida.pack(fill="x", padx=theme.ESPACO, pady=(2, 6))
+        fr_saida = ctk.CTkFrame(cartao, fg_color="transparent")
+        fr_saida.pack(fill="x", padx=theme.ESPACO, pady=(0, 6))
         fr_saida.grid_columnconfigure((0, 1), weight=1)
-        ctk.CTkButton(fr_saida, text="Escolher pasta", fg_color="#005580",
-                      height=28, command=self.escolher_pasta_saida).grid(
-            row=0, column=0, sticky="ew", padx=(0, 3))
-        ctk.CTkButton(fr_saida, text="Abrir pasta", fg_color="#333333",
-                      height=28, command=self.abrir_pasta_saida).grid(
-            row=0, column=1, sticky="ew", padx=(3, 0))
+        self._botao(fr_saida, "Escolher pasta", self.escolher_pasta_saida,
+                    altura=32).grid(row=0, column=0, sticky="ew", padx=(0, 3))
+        self._botao(fr_saida, "Abrir pasta", self.abrir_pasta_saida,
+                    altura=32).grid(row=0, column=1, sticky="ew", padx=(3, 0))
+        self.btn_local = self._botao(
+            cartao, "Converter pastas locais", self.convert_local_folders,
+            altura=38)
+        self.btn_local.pack(
+            fill="x", padx=theme.ESPACO, pady=(2, theme.ESPACO))
 
-        self.btn_local = ctk.CTkButton(
-            self.sidebar, text="Converter pastas locais", fg_color="#005580",
-            command=self.convert_local_folders)
-        self.btn_local.pack(pady=(20, 10), padx=20, fill="x")
-
-    def _rotulo_sidebar(self, texto):
-        """Título de seção da barra lateral."""
-        ctk.CTkLabel(self.sidebar, text=texto, font=("Arial", 13, "bold"),
-                     text_color="#00a8cc").pack(anchor="w", padx=10, pady=(15, 5))
-
-    def _slider_sidebar(self, rotulo, minimo, maximo, passos, inicial, formatar):
-        """Slider com rótulo e valor ao lado; devolve o rótulo do valor."""
-        ctk.CTkLabel(self.sidebar, text=rotulo, font=("Arial", 11)).pack(
-            anchor="w", padx=15, pady=(10, 0))
-        frame = ctk.CTkFrame(self.sidebar, fg_color="transparent")
-        frame.pack(fill="x", padx=15, pady=2)
-        lbl_valor = ctk.CTkLabel(frame, text=formatar(inicial), font=("Arial", 11))
+    def _slider_sidebar(self, pai, rotulo, minimo, maximo, passos, inicial,
+                        formatar):
+        """Slider com rótulo e valor em destaque; devolve o rótulo do valor."""
+        fr_rotulo = ctk.CTkFrame(pai, fg_color="transparent")
+        fr_rotulo.pack(fill="x", padx=theme.ESPACO, pady=(8, 0))
+        ctk.CTkLabel(fr_rotulo, text=rotulo, font=theme.FONTE_PEQUENA,
+                     text_color=theme.TEXTO_SUAVE).pack(side="left")
+        lbl_valor = ctk.CTkLabel(fr_rotulo, text=formatar(inicial),
+                                 font=theme.FONTE_ROTULO,
+                                 text_color=theme.CIANO)
         lbl_valor.pack(side="right")
         slider = ctk.CTkSlider(
-            frame, from_=minimo, to=maximo, number_of_steps=passos,
+            pai, from_=minimo, to=maximo, number_of_steps=passos,
+            button_color=theme.ACENTO, button_hover_color=theme.ACENTO_HOVER,
+            progress_color=theme.ACENTO, fg_color=theme.SUPERFICIE_3,
             command=lambda v: (lbl_valor.configure(text=formatar(v)),
                                self._salvar_preferencias()))
         slider.set(inicial)
-        slider.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        slider.pack(fill="x", padx=theme.ESPACO, pady=(2, 4))
         self._ultimo_slider = slider
         return lbl_valor
 
+    # ------------------------------------------------------------------
+    # Área principal: links, organização e capítulos
+    # ------------------------------------------------------------------
     def _montar_area_principal(self):
-        """Área central: título, links, atribuição, seleção e lista de capítulos."""
+        """Área central em cartões: links, organização e lista de capítulos."""
         self.main = ctk.CTkFrame(self, fg_color="transparent")
-        self.main.grid(row=0, column=1, sticky="nsew", padx=10, pady=10)
+        self.main.grid(row=1, column=1, sticky="nsew",
+                       padx=(4, theme.ESPACO), pady=theme.ESPACO_PEQUENO)
         self.main.grid_columnconfigure(0, weight=1)
-        self.main.grid_rowconfigure(4, weight=1)
+        self.main.grid_rowconfigure(2, weight=1)
 
-        self.entry_title = ctk.CTkEntry(
-            self.main, placeholder_text="Título do mangá (obrigatório)", height=35)
-        self.entry_title.grid(row=0, column=0, columnspan=2, sticky="ew", padx=5, pady=(0, 5))
+        # --- Cartão: título e links -----------------------------------
+        cartao = self._cartao(self.main)
+        cartao.grid(row=0, column=0, sticky="ew",
+                    pady=(0, theme.ESPACO_PEQUENO))
+        cartao.grid_columnconfigure(0, weight=1)
+        self._titulo_secao(cartao, "Mangá e capítulos",
+                           "Título e links dos capítulos, um por linha.",
+                           linha=0)
+        self.entry_title = self._campo(
+            cartao, "Título do mangá (obrigatório)", altura=40)
+        self.entry_title.grid(row=2, column=0, columnspan=2, sticky="ew",
+                              padx=theme.ESPACO, pady=(2, 6))
 
-        self.txt_urls = ctk.CTkTextbox(self.main, height=70)
-        self.txt_urls.grid(row=1, column=0, sticky="nsew", padx=5, pady=0)
+        self.txt_urls = ctk.CTkTextbox(
+            cartao, height=76, corner_radius=theme.RAIO_CONTROLE,
+            font=theme.FONTE_TEXTO,
+            **theme.estilo_campo(com_placeholder=False))
+        self.txt_urls.grid(row=3, column=0, sticky="nsew",
+                           padx=(theme.ESPACO, 6), pady=(0, theme.ESPACO))
         self.txt_urls.insert("0.0", "Cole os links dos capítulos aqui (um por linha)...")
         self.txt_urls.bind(
             "<FocusIn>",
             lambda _e: self.txt_urls.delete("0.0", "end")
             if "Cole os links" in self.txt_urls.get("1.0", "end-1c") else None)
 
-        self.btn_analyze = ctk.CTkButton(
-            self.main, text="CARREGAR\nLINKS", width=100, command=self.analyze_chapters)
-        self.btn_analyze.grid(row=1, column=1, sticky="nsew", padx=5, pady=0)
+        self.btn_analyze = self._botao(
+            cartao, "Carregar\nlinks", self.analyze_chapters,
+            tipo="primario", altura=76, width=128,
+            fonte=theme.FONTE_BOTAO_GRANDE)
+        self.btn_analyze.grid(row=3, column=1, sticky="nsew",
+                              padx=(0, theme.ESPACO), pady=(0, theme.ESPACO))
 
-        # Atribuição de volume/capa aos capítulos marcados.
-        fr_assign = ctk.CTkFrame(self.main, fg_color="#1a1a1a", corner_radius=6)
-        fr_assign.grid(row=2, column=0, columnspan=2, sticky="ew", padx=5, pady=(10, 5))
+        # --- Cartão: organizar (volume/capa e seleção) -----------------
+        cartao = self._cartao(self.main)
+        cartao.grid(row=1, column=0, sticky="ew", pady=theme.ESPACO_PEQUENO)
+        self._titulo_secao(
+            cartao, "Organizar",
+            "As caixas dos capítulos servem para atribuir volume e capa.",
+            largura_descricao=640)
+        fr_assign = ctk.CTkFrame(cartao, fg_color="transparent")
+        fr_assign.pack(fill="x", padx=theme.ESPACO, pady=(2, 6))
         for coluna in range(1, 5):
             fr_assign.grid_columnconfigure(coluna, weight=1)
-        ctk.CTkLabel(fr_assign, text="Vol:", font=("Arial", 11, "bold")).grid(
-            row=0, column=0, sticky="e", padx=(10, 2), pady=5)
-        self.entry_assign = ctk.CTkEntry(
-            fr_assign, placeholder_text="Ex: Vol 01", height=28)
-        self.entry_assign.grid(row=0, column=1, sticky="ew", padx=2, pady=5)
-        ctk.CTkButton(fr_assign, text="Definir vol", fg_color="#005580", height=28,
-                      command=self.assign_volume).grid(row=0, column=2, sticky="ew", padx=2, pady=5)
-        ctk.CTkButton(fr_assign, text="Definir capa", fg_color="#b35900", height=28,
-                      command=self.assign_cover).grid(row=0, column=3, sticky="ew", padx=2, pady=5)
-        ctk.CTkButton(fr_assign, text="Resetar", fg_color="#800000", height=28,
-                      command=self.reset_selection).grid(row=0, column=4, sticky="ew", padx=(2, 10), pady=5)
+        ctk.CTkLabel(fr_assign, text="Vol:", font=theme.FONTE_ROTULO,
+                     text_color=theme.TEXTO_SUAVE).grid(
+            row=0, column=0, sticky="e", padx=(0, 6))
+        self.entry_assign = self._campo(fr_assign, "Ex: Vol 01", altura=34)
+        self.entry_assign.grid(row=0, column=1, sticky="ew", padx=3)
+        self._botao(fr_assign, "Definir vol", self.assign_volume,
+                    altura=34).grid(row=0, column=2, sticky="ew", padx=3)
+        self._botao(fr_assign, "Definir capa", self.assign_cover,
+                    altura=34).grid(row=0, column=3, sticky="ew", padx=3)
+        self._botao(fr_assign, "Resetar", self.reset_selection,
+                    tipo="perigo", altura=34).grid(
+            row=0, column=4, sticky="ew", padx=(3, 0))
 
-        # Seleção em massa dos capítulos.
-        fr_selection = ctk.CTkFrame(self.main, fg_color="transparent")
-        fr_selection.grid(row=3, column=0, columnspan=2, sticky="ew", padx=5, pady=0)
+        fr_selection = ctk.CTkFrame(cartao, fg_color="transparent")
+        fr_selection.pack(fill="x", padx=theme.ESPACO,
+                          pady=(0, theme.ESPACO))
         for coluna in range(3):
             fr_selection.grid_columnconfigure(coluna, weight=1)
-        ctk.CTkButton(fr_selection, text="Selecionar tudo", fg_color="#333", height=26,
-                      command=self.select_all).grid(row=0, column=0, sticky="ew", padx=2)
-        ctk.CTkButton(fr_selection, text="Selecionar faixa", fg_color="#333", height=26,
-                      command=self.select_range).grid(row=0, column=1, sticky="ew", padx=2)
-        ctk.CTkButton(fr_selection, text="Desmarcar tudo", fg_color="#555", height=26,
-                      command=self.clear_selection).grid(row=0, column=2, sticky="ew", padx=2)
+        self._botao(fr_selection, "Selecionar tudo", self.select_all,
+                    altura=32).grid(row=0, column=0, sticky="ew", padx=(0, 3))
+        self._botao(fr_selection, "Selecionar faixa", self.select_range,
+                    altura=32).grid(row=0, column=1, sticky="ew", padx=3)
+        self._botao(fr_selection, "Desmarcar tudo", self.clear_selection,
+                    altura=32).grid(row=0, column=2, sticky="ew", padx=(3, 0))
 
+        # --- Cartão: lista de capítulos --------------------------------
+        cartao = self._cartao(self.main)
+        cartao.grid(row=2, column=0, sticky="nsew",
+                    pady=(theme.ESPACO_PEQUENO, 0))
+        cartao.grid_columnconfigure(0, weight=1)
+        cartao.grid_rowconfigure(1, weight=1)
+        self._titulo_secao(cartao, "Capítulos", linha=0)
         self.scroll = ctk.CTkScrollableFrame(
-            self.main,
-            label_text="Capítulos (as caixas servem só para atribuir volume/capa)")
-        self.scroll.grid(row=4, column=0, columnspan=2, sticky="nsew", padx=5, pady=(5, 10))
+            cartao, fg_color="transparent",
+            scrollbar_button_color=theme.SUPERFICIE_3,
+            scrollbar_button_hover_color=theme.BORDA)
+        self.scroll.grid(row=1, column=0, sticky="nsew",
+                         padx=theme.ESPACO_PEQUENO,
+                         pady=(0, theme.ESPACO_PEQUENO))
+        self.lbl_lista_vazia = ctk.CTkLabel(
+            self.scroll,
+            text="Nenhum capítulo carregado ainda.\n"
+                 "Cole os links acima e clique em Carregar links.",
+            font=theme.FONTE_TEXTO, text_color=theme.TEXTO_FRACO,
+            justify="center")
+        self.lbl_lista_vazia.pack(pady=28)
 
-        self.progress_bar = ctk.CTkProgressBar(self.main, height=15)
-        self.progress_bar.grid(row=5, column=0, sticky="ew", padx=5, pady=(0, 5))
-        self.progress_bar.set(0)
-        self.btn_go = ctk.CTkButton(
-            self.main, text="Iniciar download", height=35, fg_color="green",
-            font=("Arial", 12, "bold"), command=self.start_process)
-        self.btn_go.grid(row=5, column=1, sticky="ew", padx=5, pady=(0, 5))
+    # ------------------------------------------------------------------
+    # Rodapé: status geral, progresso e ações principais
+    # ------------------------------------------------------------------
+    def _montar_rodape(self):
+        """Rodapé em cartão: resumo à esquerda, progresso e ações à direita."""
+        rodape = self._cartao(self)
+        rodape.grid(row=2, column=0, columnspan=2, sticky="ew",
+                    padx=theme.ESPACO, pady=(4, theme.ESPACO))
+        rodape.grid_columnconfigure(0, weight=1)
 
         self.lbl_status_geral = ctk.CTkLabel(
-            self.main, text="", font=("Arial", 11), text_color="#aaaaaa")
-        self.lbl_status_geral.grid(row=6, column=0, sticky="w", padx=5, pady=(0, 5))
-        self.btn_cancel = ctk.CTkButton(
-            self.main, text="Cancelar", height=30, fg_color="#800000",
-            state="disabled", command=self.cancelar)
-        self.btn_cancel.grid(row=6, column=1, sticky="ew", padx=5, pady=(0, 5))
+            rodape, text="Pronto para começar.", font=theme.FONTE_PEQUENA,
+            text_color=theme.TEXTO_SUAVE, anchor="w", justify="left")
+        self.lbl_status_geral.grid(row=0, column=0, sticky="ew",
+                                   padx=theme.ESPACO, pady=(10, 2))
+        self.progress_bar = ctk.CTkProgressBar(
+            rodape, height=10, corner_radius=theme.RAIO_PILULA,
+            fg_color=theme.SUPERFICIE_3, progress_color=theme.CIANO)
+        self.progress_bar.grid(row=1, column=0, sticky="ew",
+                               padx=theme.ESPACO, pady=(2, 12))
+        self.progress_bar.set(0)
+
+        self.btn_cancel = self._botao(
+            rodape, "Cancelar", self.cancelar, tipo="perigo",
+            altura=44, width=130, state="disabled")
+        self.btn_cancel.grid(row=0, column=1, rowspan=2,
+                             padx=(6, 6), pady=10)
+        self.btn_go = self._botao(
+            rodape, "Iniciar download", self.start_process,
+            tipo="primario", altura=44, width=210,
+            fonte=theme.FONTE_BOTAO_GRANDE)
+        self.btn_go.grid(row=0, column=2, rowspan=2,
+                         padx=(0, theme.ESPACO), pady=10)
 
     # ------------------------------------------------------------------
     # Preferências, pasta de saída e cancelamento
@@ -351,14 +562,16 @@ class MangaApp(ctk.CTk):
         self.cancel_event.set()
         self.btn_cancel.configure(state="disabled", text="Cancelando...")
         self.lbl_status_geral.configure(
-            text="Cancelando com segurança (o progresso fica salvo)...")
+            text="Cancelando com segurança (o progresso fica salvo)...",
+            text_color=theme.ALERTA)
 
     def _inicio_trabalho(self):
         """Prepara a tela para download/conversão: cancelar liberado."""
         self.cancel_event = threading.Event()
         self._salvar_preferencias()
         self.btn_cancel.configure(state="normal", text="Cancelar")
-        self.lbl_status_geral.configure(text="")
+        self.lbl_status_geral.configure(
+            text="Trabalhando...", text_color=theme.TRABALHANDO)
 
     def _fim_trabalho(self):
         """Volta a tela ao estado de repouso ao terminar/cancelar."""
@@ -431,8 +644,8 @@ class MangaApp(ctk.CTk):
         for widget in self.widgets:
             if widget["var"].get():
                 widget["data"]["vol"] = nome_volume
-                capa = " | 🖼️ Capa OK" if widget["data"].get("cover") else ""
-                widget["lbl_vol"].configure(text=f"📁 {nome_volume}{capa}")
+                capa = " · capa definida" if widget["data"].get("cover") else ""
+                widget["lbl_vol"].configure(text=f"{nome_volume}{capa}")
 
     def assign_cover(self):
         """Atribui a imagem escolhida como capa dos capítulos marcados."""
@@ -446,9 +659,9 @@ class MangaApp(ctk.CTk):
         if caminho:
             for widget in selecionados:
                 widget["data"]["cover"] = caminho
-                prefixo = (f"📁 {widget['data']['vol']}"
-                           if widget["data"].get("vol") else "📄 Individual")
-                widget["lbl_vol"].configure(text=f"{prefixo} | 🖼️ Capa OK")
+                prefixo = (widget["data"]["vol"]
+                           if widget["data"].get("vol") else "Individual")
+                widget["lbl_vol"].configure(text=f"{prefixo} · capa definida")
 
     def reset_selection(self):
         """Limpa volume/capa dos capítulos marcados."""
@@ -456,7 +669,7 @@ class MangaApp(ctk.CTk):
             if widget["var"].get():
                 widget["data"]["vol"] = None
                 widget["data"]["cover"] = None
-                widget["lbl_vol"].configure(text="📄 Individual")
+                widget["lbl_vol"].configure(text="Individual")
 
     def select_all(self):
         """Marca todos os capítulos."""
@@ -502,7 +715,7 @@ class MangaApp(ctk.CTk):
     def _thread_analyze(self, urls, titulo):
         """Roda a análise fora da thread da interface e atualiza a tela."""
         self.after(0, lambda: self.btn_analyze.configure(
-            state="disabled", text="Analisando\nHTML..."))
+            state="disabled", text="Analisando..."))
         info, capitulos, mensagem = self.engine.analyze_links(urls, titulo)
         if capitulos:
             self.info = info
@@ -512,36 +725,53 @@ class MangaApp(ctk.CTk):
         else:
             self.after(0, lambda: messagebox.showerror("Erro de leitura", mensagem))
         self.after(0, lambda: self.btn_analyze.configure(
-            state="normal", text="CARREGAR\nLINKS"))
+            state="normal", text="Carregar\nlinks"))
 
     def _populate_list(self, capitulos):
-        """Recria a lista de capítulos na tela."""
+        """Recria a lista de capítulos: uma linha-cartão por capítulo."""
         for widget in self.widgets:
             widget["frame"].destroy()
         self.widgets = []
+        if getattr(self, "lbl_lista_vazia", None) is not None:
+            self.lbl_lista_vazia.destroy()
+            self.lbl_lista_vazia = None
         for indice, capitulo in enumerate(capitulos):
             capitulo["vol"] = None
             capitulo["cover"] = None
             capitulo["gui_id"] = indice
 
-            frame = ctk.CTkFrame(self.scroll, fg_color="transparent", height=25)
-            frame.pack(fill="x", pady=1)
+            # Linha-cartão com superfície alternada para leitura fácil.
+            frame = ctk.CTkFrame(
+                self.scroll, height=42,
+                fg_color=(theme.SUPERFICIE_2 if indice % 2 == 0
+                          else theme.SUPERFICIE),
+                border_width=1, border_color=theme.BORDA,
+                corner_radius=theme.RAIO_CONTROLE)
+            frame.pack(fill="x", padx=4, pady=3)
             frame.pack_propagate(False)
 
             variavel = ctk.BooleanVar(value=True)
-            ctk.CTkCheckBox(frame, text=capitulo["name"], variable=variavel,
-                            width=140, checkbox_width=18, checkbox_height=18,
-                            font=("Arial", 12)).pack(side="left", padx=5, pady=2)
-            lbl_vol = ctk.CTkLabel(frame, text="📄 Individual", text_color="#888",
-                                   anchor="w", font=("Arial", 11))
-            lbl_vol.pack(side="left", padx=5, expand=True, fill="x")
-            lbl_status = ctk.CTkLabel(frame, text="", width=130, font=("Arial", 11))
-            lbl_status.pack(side="right", padx=5)
+            self._checkbox(frame, capitulo["name"], variavel, width=220).pack(
+                side="left", padx=theme.ESPACO, pady=6)
+            lbl_vol = ctk.CTkLabel(frame, text="Individual",
+                                   text_color=theme.TEXTO_SUAVE, anchor="w",
+                                   font=theme.FONTE_PEQUENA)
+            lbl_vol.pack(side="left", padx=6, expand=True, fill="x")
+            # Status em pílula: a cor diz o significado antes da leitura.
+            lbl_status = ctk.CTkLabel(
+                frame, text="", width=210, height=28,
+                corner_radius=theme.RAIO_PILULA, fg_color="transparent",
+                text_color=theme.TEXTO_SUAVE, font=theme.FONTE_ROTULO)
+            lbl_status.pack(side="right", padx=theme.ESPACO, pady=6)
 
             self.widgets.append({
                 "var": variavel, "lbl_vol": lbl_vol, "lbl_status": lbl_status,
                 "data": capitulo, "frame": frame,
             })
+        self.lbl_status_geral.configure(
+            text=f"{len(capitulos)} capítulo(s) carregado(s). "
+                 "Confira a lista e clique em Iniciar download.",
+            text_color=theme.TEXTO_SUAVE)
 
     def start_process(self):
         """Dispara o download/conversão da fila em segundo plano."""
@@ -554,7 +784,9 @@ class MangaApp(ctk.CTk):
             messagebox.showerror("Aviso", "Ano inválido: use 4 dígitos (ex.: 2024).")
             return
         for widget in self.widgets:
-            widget["lbl_status"].configure(text="Aguardando...", text_color="gray")
+            cor_texto, cor_fundo = theme.cores_status("Aguardando...")
+            widget["lbl_status"].configure(
+                text="Aguardando...", text_color=cor_texto, fg_color=cor_fundo)
         self.btn_go.configure(state="disabled")
         self.progress_bar.set(0)
         self._inicio_trabalho()
@@ -571,29 +803,34 @@ class MangaApp(ctk.CTk):
             cancel_event=self.cancel_event, metadata_extra=extras)
         logger.info("Lote concluído: %s", resumo)
         texto = (f"Capítulos completos: {resumo['completos']}/{resumo['capitulos']}\n"
-                 f"Incompletos: {resumo['incompletos']}")
+                 f"Incompletos (falta real de página): {resumo['incompletos']}")
+        if resumo.get("paginas_removidas"):
+            # Remoção intencional não é erro: entra no resumo como limpeza.
+            texto += (f"\nPáginas removidas na limpeza "
+                      f"(banner/propaganda): {resumo['paginas_removidas']}")
         if resumo.get("cancelados"):
             texto += (f"\nCancelados: {resumo['cancelados']} "
                       "(retome depois: o progresso foi salvo)")
         self.after(0, lambda: [
             self.btn_go.configure(state="normal"),
             self._fim_trabalho(),
-            self.lbl_status_geral.configure(text=texto.replace("\n", " · ")),
+            self.lbl_status_geral.configure(
+                text=texto.replace("\n", " · "),
+                text_color=(theme.ALERTA if resumo["incompletos"]
+                            else theme.SUCESSO)),
             messagebox.showinfo("Concluído", f"Processamento terminado!\n\n{texto}"),
         ])
 
     def _update_status(self, indice, mensagem, progresso):
-        """Atualiza status do capítulo e barra de progresso (na thread da UI)."""
-        if mensagem.startswith("Pronto"):
-            cor = "green"
-        elif mensagem.startswith("Cancelado"):
-            cor = "gray"
-        elif mensagem.startswith("Incompleto"):
-            cor = "red"
-        else:
-            cor = "orange"
+        """Atualiza a pílula de status e o progresso (na thread da UI).
+
+        A cor vem do tema: pronto verde (mesmo com página removida de
+        propósito), incompleto âmbar, cancelado cinza, baixando azul.
+        """
+        cor_texto, cor_fundo = theme.cores_status(mensagem)
         self.after(0, lambda: [
-            self.widgets[indice]["lbl_status"].configure(text=mensagem, text_color=cor),
+            self.widgets[indice]["lbl_status"].configure(
+                text=mensagem, text_color=cor_texto, fg_color=cor_fundo),
             self.progress_bar.set(progresso),
         ])
 

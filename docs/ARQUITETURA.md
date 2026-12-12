@@ -5,6 +5,7 @@ main.py                     ponto de entrada
 sites.json                  seletores por site (chave = domínio)
 src/
   ui/app_window.py          janela CustomTkinter (só apresentação)
+  ui/theme.py               paleta, tipografia e cores de status
   core/engine.py            análise de links, download conferido e fila
   core/preferences.py       preferências persistentes (gravação atômica)
   core/config.py            constantes, presets e localização de arquivos
@@ -27,3 +28,10 @@ Regras de organização:
 - Cancelamento é cooperativo (`threading.Event`): o motor para entre
   páginas/capítulos, grava manifesto parcial e nunca gera arquivo final
   de volume interrompido; retomar reaproveita as páginas já conferidas.
+- Status de capítulo distingue remoção intencional de falta real: página
+  em quarentena conta como removida (capítulo completo), `Incompleto` é só
+  página que não baixou. O manifesto registra mantidas e removidas, então
+  a retomada não rebaixa nem ressuscita página removida.
+- Toda cor/fonte da interface vem de `src/ui/theme.py`; a janela não usa
+  cores soltas, e o significado do status é mapeado num lugar só
+  (`cores_status`).

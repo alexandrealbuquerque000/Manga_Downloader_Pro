@@ -174,7 +174,7 @@ def test_retomada_reaproveita_manifesto_sem_rebaixar(monkeypatch, tmp_path):
 
     assert baixadas == ["https://exemplo.com/2.jpg"]  # só a que faltava
     assert resumo["completos"] == 1
-    assert "Pronto (2/2)" in status
+    assert "Pronto (2 páginas)" in status
 
 
 def test_cancelamento_conversao_local(tmp_path):

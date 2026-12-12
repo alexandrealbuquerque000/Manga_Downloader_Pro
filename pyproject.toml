@@ -1,7 +1,7 @@
 # Configuração do projeto Manga_Downloader_Pro (Python 3.13 + uv).
 [project]
 name = "manga-downloader-pro"
-version = "1.1.0"
+version = "1.2.0"
 description = "Baixa capítulos de mangá e converte para EPUB, PDF e CBZ, com presets para e-readers e tablets."
 readme = "README.md"
 requires-python = ">=3.13"

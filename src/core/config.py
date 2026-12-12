@@ -32,8 +32,9 @@ def get_config_path(config_filename="sites.json"):
 
 # Janela e pastas padrão.
 APP_TITLE = "Manga Downloader Pro"
-APP_GEOMETRY = "1000x600"
-APP_MIN_SIZE = (900, 540)
+APP_VERSION = "1.2.0"
+APP_GEOMETRY = "1180x800"
+APP_MIN_SIZE = (1020, 680)
 DEFAULT_DOWNLOAD_DIR = "Downloads_Manga"
 CONFIG_FILENAME = "sites.json"
 
