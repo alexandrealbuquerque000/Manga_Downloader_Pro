@@ -92,6 +92,14 @@ Cada pasta de capítulo guarda um `_manifesto.json` com as páginas esperadas
 suspeitas na limpeza vão para `_removidas/` dentro do capítulo, nunca são
 apagadas de verdade.
 
+## 📦 Versões e releases
+
+O projeto segue [Versionamento Semântico](https://semver.org/lang/pt-BR/) e
+registra cada alteração no [CHANGELOG.md](CHANGELOG.md). Cada versão
+publicada aparece em **Releases** com o executável do Windows anexado. O
+processo completo de manutenção está em [CONTRIBUTING.md](CONTRIBUTING.md) e
+a organização do código em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+
 ## 🪟 Executável para Windows
 
 Não precisa instalar Python para testar: baixe o
