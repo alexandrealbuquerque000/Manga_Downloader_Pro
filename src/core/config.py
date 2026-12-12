@@ -12,6 +12,24 @@ def get_root_dir():
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+def get_config_path(config_filename="sites.json"):
+    """Localiza o arquivo de configuração em qualquer forma de execução.
+
+    Ordem de procura: ao lado do executável (permite editar o sites.json sem
+    recompilar), dentro do pacote do PyInstaller (cópia embutida) e na raiz
+    do projeto (execução pelo código-fonte).
+    """
+    candidatos = [os.path.join(get_root_dir(), config_filename)]
+    pacote = getattr(sys, "_MEIPASS", None)
+    if pacote:
+        candidatos.append(os.path.join(pacote, config_filename))
+    candidatos.append(os.path.join(os.path.dirname(get_root_dir()), config_filename))
+    for candidato in candidatos:
+        if os.path.exists(candidato):
+            return candidato
+    return candidatos[0]
+
+
 # Janela e pastas padrão.
 APP_TITLE = "Manga Downloader Pro"
 APP_GEOMETRY = "1000x600"

@@ -31,6 +31,7 @@ from src.core.config import (
     CONFIG_FILENAME,
     MANIFEST_FILENAME,
     QUARENTENA_DIRNAME,
+    get_config_path,
     get_root_dir,
 )
 from src.core.logger import logger
@@ -151,11 +152,8 @@ class MangaEngine:
 
     def __init__(self, config_filename=CONFIG_FILENAME, tentativas=3, espera_base=0.5):
         self.root_dir = get_root_dir()
-        self.config_path = os.path.join(self.root_dir, config_filename)
-        if not os.path.exists(self.config_path):
-            alternativo = os.path.join(os.path.dirname(self.root_dir), config_filename)
-            if os.path.exists(alternativo):
-                self.config_path = alternativo
+        # No executável, aceita sites.json ao lado do .exe ou o embutido.
+        self.config_path = get_config_path(config_filename)
         try:
             self.sites = carregar_sites(self.config_path)
         except (OSError, json.JSONDecodeError) as erro:

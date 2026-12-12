@@ -91,3 +91,16 @@ Cada pasta de capítulo guarda um `_manifesto.json` com as páginas esperadas
 — é ele que impede reaproveitar um capítulo baixado pela metade. Páginas
 suspeitas na limpeza vão para `_removidas/` dentro do capítulo, nunca são
 apagadas de verdade.
+
+## 🪟 Executável para Windows
+
+Não precisa instalar Python para testar: baixe o
+`Manga_Downloader_Pro-Windows.zip` na aba **Releases** (ou no artefato do
+build em **Actions > Build Windows**), extraia e abra o
+`Manga_Downloader_Pro.exe`. O `sites.json` vai ao lado do executável e pode
+ser editado sem recompilar; se ele não estiver lá, o programa usa a cópia
+embutida no `.exe`.
+
+Para gerar um executável novo: **Actions > Build Windows > Run workflow**
+(artefato para download) ou publique uma tag `vX.Y.Z` (cria a Release com o
+`.zip`). O build roda os testes antes de empacotar com PyInstaller.

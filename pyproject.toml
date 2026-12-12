@@ -18,6 +18,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8.3",
+    "pyinstaller>=6.10",
 ]
 
 [tool.pytest.ini_options]
