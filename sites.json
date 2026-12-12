@@ -1,0 +1,26 @@
+{
+    "mangakatana.com": {
+        "selectors": {
+            "container_imagens": "div#imgs",
+            "nome_capitulo": "h1.heading"
+        }
+    },
+    "mangalivre.blog": {
+        "selectors": {
+            "container_imagens": "div.reading-content",
+            "nome_capitulo": "h1.entry-title"
+        }
+    },
+    "mangalivre.to": {
+        "selectors": {
+            "container_imagens": "div.reading-content",
+            "nome_capitulo": "h1"
+        }
+    },
+    "mangaorbit.com": {
+        "selectors": {
+            "container_imagens": "img.lazyloaded",
+            "nome_capitulo": "span.manga-chapter-number"
+        }
+    }
+}

@@ -1,0 +1,17 @@
+# Ambiente e caches do Python/uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Saídas do programa (capítulos baixados e arquivos convertidos)
+Downloads_Manga/
+*.epub
+*.cbz
+*.pdf
+
+# Sistema operacional e editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
