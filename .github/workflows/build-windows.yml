@@ -45,12 +45,17 @@ jobs:
           Copy-Item README.md pacote/
           Compress-Archive -Path pacote/* -DestinationPath Manga_Downloader_Pro-Windows.zip -Force
           Get-Item Manga_Downloader_Pro-Windows.zip | Select-Object Name, Length
+          $hash = (Get-FileHash Manga_Downloader_Pro-Windows.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  Manga_Downloader_Pro-Windows.zip" | Set-Content -Encoding ascii Manga_Downloader_Pro-Windows.zip.sha256
+          Get-Content Manga_Downloader_Pro-Windows.zip.sha256
 
       - name: Publicar o artefato do build
         uses: actions/upload-artifact@v4
         with:
           name: Manga_Downloader_Pro-Windows
-          path: Manga_Downloader_Pro-Windows.zip
+          path: |
+            Manga_Downloader_Pro-Windows.zip
+            Manga_Downloader_Pro-Windows.zip.sha256
 
       - name: Criar ou atualizar a Release da versão
         shell: pwsh
@@ -62,7 +67,7 @@ jobs:
           $notas = "Executável para Windows: baixe o .zip, extraia e abra o Manga_Downloader_Pro.exe. Não precisa instalar Python. Detalhes da versão no CHANGELOG.md."
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag Manga_Downloader_Pro-Windows.zip --clobber
+            gh release upload $tag Manga_Downloader_Pro-Windows.zip Manga_Downloader_Pro-Windows.zip.sha256 --clobber
           } else {
-            gh release create $tag Manga_Downloader_Pro-Windows.zip --title "Manga_Downloader_Pro $tag" --notes $notas
+            gh release create $tag Manga_Downloader_Pro-Windows.zip Manga_Downloader_Pro-Windows.zip.sha256 --title "Manga_Downloader_Pro $tag" --notes $notas
           }
