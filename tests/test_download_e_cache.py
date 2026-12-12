@@ -147,7 +147,8 @@ def test_fila_reporta_capitulo_incompleto(monkeypatch, tmp_path):
         fila, str(tmp_path), "cbz",
         lambda idx, msg, prog: status.append(msg), "Serie Teste", {})
 
-    assert resumo == {"capitulos": 1, "completos": 0, "incompletos": 1}
+    assert resumo == {"capitulos": 1, "completos": 0,
+                      "incompletos": 1, "cancelados": 0}
     assert "Incompleto (1/2)" in status
     manifesto = json.loads(
         (tmp_path / "Serie Teste" / "Cap_001" / MANIFEST_FILENAME)

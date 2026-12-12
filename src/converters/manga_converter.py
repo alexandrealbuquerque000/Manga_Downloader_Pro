@@ -6,6 +6,7 @@ webtoon fatiado, resize, capa, sumários) e adiciona: metadados
 auto-crop vetorizado com Pillow (sem laço pixel a pixel em Python).
 """
 
+import concurrent.futures
 import os
 import re
 import uuid
@@ -214,18 +215,45 @@ class MangaConverter:
         return MangaConverter._process_and_save_image(
             img, base_path, fmt, options=options, is_cover=is_cover)
 
+    # Limite conservador de trabalhadores: imagem é trabalho de CPU/disco,
+    # e mais que isso só disputa memória sem acelerar de verdade.
+    MAX_TRABALHADORES = 4
+
+    @staticmethod
+    def _processar_em_paralelo(tarefas):
+        """Processa páginas em paralelo devolvendo os resultados NA ORDEM.
+
+        ``tarefas`` é uma lista de (caminho, fmt, options, eh_capa). O
+        ``executor.map`` entrega os resultados na ordem de entrada, então
+        a ordem das páginas no arquivo final é idêntica à do processamento
+        sequencial — só o tempo de espera diminui.
+        """
+        if len(tarefas) <= 1:
+            return [MangaConverter.check_image(c, f, o, is_cover=capa)
+                    for c, f, o, capa in tarefas]
+        trabalhadores = min(MangaConverter.MAX_TRABALHADORES, len(tarefas))
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=trabalhadores) as executor:
+            return list(executor.map(
+                lambda tarefa: MangaConverter.check_image(
+                    tarefa[0], tarefa[1], tarefa[2], is_cover=tarefa[3]),
+                tarefas))
+
     @staticmethod
     def _paginas_processadas(folders, cover, cover_source, fmt, options):
         """Gera (pasta, [caminhos]) com as páginas processadas de cada capítulo."""
         capa_abs = (os.path.abspath(cover_source)
                     if cover_source and os.path.exists(cover_source) else None)
         for folder in folders:
-            caminhos = []
+            tarefas = []
             for nome in MangaConverter._listar_paginas(folder):
                 caminho = os.path.join(folder, nome)
                 if capa_abs and os.path.abspath(caminho) == capa_abs:
                     continue  # a capa não entra de novo como página comum
-                caminhos.extend(MangaConverter.check_image(caminho, fmt, options))
+                tarefas.append((caminho, fmt, options, False))
+            caminhos = []
+            for gerados in MangaConverter._processar_em_paralelo(tarefas):
+                caminhos.extend(gerados)
             yield folder, caminhos
 
     @staticmethod
@@ -327,11 +355,15 @@ class MangaConverter:
                 return False
 
             titulo = metadata.get("titulo") or os.path.basename(destination)[:-4]
-            writer.add_metadata({
-                "/Title": titulo,
-                "/Author": str(metadata.get("autor", "")),
-                "/Subject": str(metadata.get("serie", "")),
-            })
+            # Só metadado preenchido entra; campo vazio não é gravado.
+            metadados_pdf = {"/Title": titulo}
+            if metadata.get("autor"):
+                metadados_pdf["/Author"] = str(metadata["autor"])
+            if metadata.get("serie"):
+                metadados_pdf["/Subject"] = str(metadata["serie"])
+            if metadata.get("genero"):
+                metadados_pdf["/Keywords"] = str(metadata["genero"])
+            writer.add_metadata(metadados_pdf)
             with open(destination, "wb") as arquivo:
                 writer.write(arquivo)
             logger.info("PDF criado: %s (%s páginas)", destination, pagina_atual)
@@ -370,25 +402,36 @@ class MangaConverter:
                     paginas.append((cover, img.width, img.height, True, "Capa"))
             capa_abs = (os.path.abspath(cover_source)
                         if cover_source and os.path.exists(cover_source) else None)
+            # Monta as tarefas na ordem de leitura e processa em paralelo;
+            # a primeira página do livro (sem capa própria) é marcada como
+            # capa antes, para não ser dividida/fatiada como página comum.
+            tarefas = []  # (caminho, nome_capitulo)
             for folder in folders:
                 nome_capitulo = os.path.basename(folder).replace("_", " ")
-                primeira_do_capitulo = True
                 for nome in MangaConverter._listar_paginas(folder):
                     caminho = os.path.join(folder, nome)
                     if capa_abs and os.path.abspath(caminho) == capa_abs:
                         continue
-                    # Sem capa própria, a primeira página do livro vira a capa.
+                    tarefas.append((caminho, nome_capitulo))
+            trabalhos = [
+                (caminho, ".epub", options, not paginas and indice == 0)
+                for indice, (caminho, _cap) in enumerate(tarefas)
+            ]
+            resultados = MangaConverter._processar_em_paralelo(trabalhos)
+            capitulo_anterior = None
+            for (_caminho, nome_capitulo), processadas in zip(tarefas, resultados):
+                primeira_do_capitulo = nome_capitulo != capitulo_anterior
+                for processada in processadas:
+                    with Image.open(processada) as img:
+                        largura, altura = img.size
                     eh_capa = not paginas
-                    for processada in MangaConverter.check_image(
-                            caminho, ".epub", options, is_cover=eh_capa):
-                        with Image.open(processada) as img:
-                            largura, altura = img.size
-                        paginas.append((
-                            processada, largura, altura, eh_capa,
-                            nome_capitulo if primeira_do_capitulo else None,
-                        ))
-                        primeira_do_capitulo = False
-                        eh_capa = False
+                    paginas.append((
+                        processada, largura, altura, eh_capa,
+                        nome_capitulo if primeira_do_capitulo else None,
+                    ))
+                    primeira_do_capitulo = False
+                if processadas:
+                    capitulo_anterior = nome_capitulo
             if not paginas:
                 logger.error("EPUB sem nenhuma página válida: %s", destination)
                 return False
@@ -423,14 +466,22 @@ class MangaConverter:
                         f'{escapar_xml(capitulo)}</a></li>')
 
             agora = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            autor_xml = escapar_xml(str(metadata.get("autor", "")))
+            # Autor/gênero/ano só entram se preenchidos (nada de tag vazia).
+            extras_xml = ""
+            if metadata.get("autor"):
+                extras_xml += (f"\n    <dc:creator>"
+                               f"{escapar_xml(str(metadata['autor']))}</dc:creator>")
+            if metadata.get("genero"):
+                extras_xml += (f"\n    <dc:subject>"
+                               f"{escapar_xml(str(metadata['genero']))}</dc:subject>")
+            if metadata.get("ano"):
+                extras_xml += f"\n    <dc:date>{int(metadata['ano'])}</dc:date>"
             opf = f'''<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="BookID">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:identifier id="BookID">urn:uuid:{unique_id}</dc:identifier>
     <dc:title>{titulo_xml}</dc:title>
-    <dc:language>{escapar_xml(idioma)}</dc:language>
-    <dc:creator>{autor_xml}</dc:creator>
+    <dc:language>{escapar_xml(idioma)}</dc:language>{extras_xml}
     <meta property="dcterms:modified">{agora}</meta>
     <meta property="rendition:layout">pre-paginated</meta>
     <meta property="rendition:orientation">auto</meta>

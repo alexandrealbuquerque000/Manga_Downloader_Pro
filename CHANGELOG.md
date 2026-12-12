@@ -7,6 +7,32 @@ Windows anexado.
 
 ## [Não publicado]
 
+## [1.1.0] - 2026-12-12
+
+### Adicionado
+- Preferências persistentes: preset, formato, ajustes visuais, pasta de
+  saída e últimos metadados são restaurados ao abrir o programa (gravação
+  atômica, arquivo corrompido volta aos padrões, links nunca são salvos).
+- Botão **Cancelar** durante download e conversão local, com parada segura
+  entre páginas/capítulos e retomada pelo manifesto sem rebaixar o que já
+  foi baixado.
+- Escolha da pasta de saída pela interface e botão **Abrir pasta de saída**
+  (Windows, macOS e Linux, sem shell).
+- Metadados opcionais na barra lateral — autor, gênero e ano — gravados no
+  `ComicInfo.xml` do CBZ, no PDF e no EPUB; campo vazio não gera metadado.
+- README profissional com badges e link de download, licença MIT,
+  `SECURITY.md`, Dependabot semanal e checksum SHA256 do pacote na release.
+
+### Melhorado
+- Processamento de imagens do conversor em paralelo (máximo de 4
+  trabalhadores), preservando exatamente a ordem das páginas.
+- Validação de links antes da análise, com aviso de quantas linhas foram
+  ignoradas.
+
+### Segurança
+- Links com credenciais embutidas na URL (`usuario:senha@`) são rejeitados
+  antes de qualquer requisição, para a senha não vazar para logs/manifesto.
+
 ## [1.0.0] - 2026-12-12
 
 ### Adicionado

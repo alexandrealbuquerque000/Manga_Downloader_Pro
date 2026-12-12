@@ -4,8 +4,14 @@ Mantém todas as funções da interface original: presets de dispositivo,
 análise de links, atribuição de volume/capa, seleção total/por faixa,
 download da fila e conversão de pastas locais. O status de cada capítulo
 mostra a contagem real de páginas (ex.: ``Incompleto (10/12)``).
+
+Novidades da v1.1.0: preferências persistentes (preset, ajustes, pasta de
+saída e últimos metadados), botão Cancelar com retomada pelo manifesto,
+escolha/abertura da pasta de saída e metadados opcionais (autor, gênero,
+ano) na barra lateral.
 """
 
+import os
 import threading
 from tkinter import filedialog, messagebox
 
@@ -19,6 +25,8 @@ from src.core.config import (
     DEVICE_PRESETS,
 )
 from src.core.engine import MangaEngine
+from src.core.paths import abrir_pasta
+from src.core.preferences import carregar_preferencias, salvar_preferencias
 from src.core.logger import logger
 
 ctk.set_appearance_mode("Dark")
@@ -35,13 +43,17 @@ class MangaApp(ctk.CTk):
         self.engine = MangaEngine()
         self.widgets = []
         self.info = {}
-        self.base_dir = DEFAULT_DOWNLOAD_DIR
+        self.preferencias = carregar_preferencias()
+        self.base_dir = self.preferencias["pasta_saida"] or DEFAULT_DOWNLOAD_DIR
+        self.cancel_event = threading.Event()
+        self._pronto = False  # só salva preferências depois de montar a tela
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
         self._montar_sidebar()
         self._montar_area_principal()
-        self._on_device_change("Kindle Paperwhite 11")
+        self._aplicar_preferencias()
+        self._pronto = True
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
     # ------------------------------------------------------------------
@@ -68,7 +80,9 @@ class MangaApp(ctk.CTk):
         self.entry_h.pack(side="left", padx=(5, 0))
 
         self._rotulo_sidebar("📂 Formato de saída")
-        self.combo_fmt = ctk.CTkComboBox(self.sidebar, values=["epub", "pdf", "cbz"])
+        self.combo_fmt = ctk.CTkComboBox(
+            self.sidebar, values=["epub", "pdf", "cbz"],
+            command=lambda _v: self._salvar_preferencias())
         self.combo_fmt.pack(pady=5, padx=15, fill="x")
 
         self._rotulo_sidebar("📖 Página dupla")
@@ -107,6 +121,34 @@ class MangaApp(ctk.CTk):
             "Qualidade da imagem:", 50, 100, 50, 85, lambda v: f"{int(v)}%")
         self.slider_qual = self._ultimo_slider
 
+        # Metadados opcionais: vão para ComicInfo/PDF/EPUB se preenchidos.
+        self._rotulo_sidebar("🏷️ Metadados (opcional)")
+        self.entry_autor = ctk.CTkEntry(
+            self.sidebar, placeholder_text="Autor")
+        self.entry_autor.pack(pady=3, padx=15, fill="x")
+        self.entry_genero = ctk.CTkEntry(
+            self.sidebar, placeholder_text="Gênero (ex.: Ação, Fantasia)")
+        self.entry_genero.pack(pady=3, padx=15, fill="x")
+        self.entry_ano = ctk.CTkEntry(
+            self.sidebar, placeholder_text="Ano (ex.: 2024)")
+        self.entry_ano.pack(pady=3, padx=15, fill="x")
+        for entrada in (self.entry_autor, self.entry_genero, self.entry_ano):
+            entrada.bind("<FocusOut>", lambda _e: self._salvar_preferencias())
+
+        # Pasta de saída: escolhida uma vez, lembrada nas próximas aberturas.
+        self._rotulo_sidebar("💾 Pasta de saída")
+        self.entry_saida = ctk.CTkEntry(self.sidebar)
+        self.entry_saida.pack(pady=3, padx=15, fill="x")
+        fr_saida = ctk.CTkFrame(self.sidebar, fg_color="transparent")
+        fr_saida.pack(fill="x", padx=15, pady=2)
+        fr_saida.grid_columnconfigure((0, 1), weight=1)
+        ctk.CTkButton(fr_saida, text="Escolher pasta", fg_color="#005580",
+                      height=28, command=self.escolher_pasta_saida).grid(
+            row=0, column=0, sticky="ew", padx=(0, 3))
+        ctk.CTkButton(fr_saida, text="Abrir pasta", fg_color="#333333",
+                      height=28, command=self.abrir_pasta_saida).grid(
+            row=0, column=1, sticky="ew", padx=(3, 0))
+
         self.btn_local = ctk.CTkButton(
             self.sidebar, text="Converter pastas locais", fg_color="#005580",
             command=self.convert_local_folders)
@@ -127,7 +169,8 @@ class MangaApp(ctk.CTk):
         lbl_valor.pack(side="right")
         slider = ctk.CTkSlider(
             frame, from_=minimo, to=maximo, number_of_steps=passos,
-            command=lambda v: lbl_valor.configure(text=formatar(v)))
+            command=lambda v: (lbl_valor.configure(text=formatar(v)),
+                               self._salvar_preferencias()))
         slider.set(inicial)
         slider.pack(side="left", fill="x", expand=True, padx=(0, 10))
         self._ultimo_slider = slider
@@ -198,6 +241,129 @@ class MangaApp(ctk.CTk):
             font=("Arial", 12, "bold"), command=self.start_process)
         self.btn_go.grid(row=5, column=1, sticky="ew", padx=5, pady=(0, 5))
 
+        self.lbl_status_geral = ctk.CTkLabel(
+            self.main, text="", font=("Arial", 11), text_color="#aaaaaa")
+        self.lbl_status_geral.grid(row=6, column=0, sticky="w", padx=5, pady=(0, 5))
+        self.btn_cancel = ctk.CTkButton(
+            self.main, text="Cancelar", height=30, fg_color="#800000",
+            state="disabled", command=self.cancelar)
+        self.btn_cancel.grid(row=6, column=1, sticky="ew", padx=5, pady=(0, 5))
+
+    # ------------------------------------------------------------------
+    # Preferências, pasta de saída e cancelamento
+    # ------------------------------------------------------------------
+    def _aplicar_preferencias(self):
+        """Restaura preset/ajustes/pasta/metadados salvos na última sessão."""
+        prefs = self.preferencias
+        preset = prefs["preset"] if prefs["preset"] in self.presets else "Kindle Paperwhite 11"
+        self.combo_dev.set(preset)
+        self._on_device_change(preset)
+        if preset == "Custom":
+            # No Custom os ajustes salvos mandam; nos presets, o preset manda.
+            self.combo_fmt.set(prefs["formato"])
+            for entrada, chave in ((self.entry_w, "largura"),
+                                   (self.entry_h, "altura")):
+                entrada.delete(0, "end")
+                entrada.insert(0, prefs[chave])
+            self.var_rtl.set(prefs["rtl"])
+            self.var_autocrop.set(prefs["autocrop"])
+            self.var_gray.set(prefs["grayscale"])
+            self.var_double_page.set(prefs["pagina_dupla"])
+            self.var_resize_mode.set(prefs["resize"])
+            self.slider_contrast.set(prefs["contraste"])
+            self.lbl_contrast_val.configure(text=f"{prefs['contraste']:.1f}")
+            self.slider_qual.set(prefs["qualidade"])
+            self.lbl_qual.configure(text=f"{int(prefs['qualidade'])}%")
+        for entrada, chave in ((self.entry_autor, "autor"),
+                               (self.entry_genero, "genero"),
+                               (self.entry_ano, "ano")):
+            if prefs[chave]:
+                entrada.insert(0, prefs[chave])
+        self.entry_saida.insert(0, self.base_dir)
+        # Salva ao alterar qualquer ajuste visual (sem links, sem senhas).
+        for variavel in (self.var_rtl, self.var_autocrop, self.var_gray,
+                         self.var_double_page, self.var_resize_mode):
+            variavel.trace_add("write", lambda *_a: self._salvar_preferencias())
+
+    def _coletar_preferencias(self):
+        """Foto atual da interface, só com o que pode ser persistido."""
+        return {
+            "preset": self.combo_dev.get(),
+            "formato": self.combo_fmt.get(),
+            "largura": self.entry_w.get().strip(),
+            "altura": self.entry_h.get().strip(),
+            "rtl": self.var_rtl.get(),
+            "autocrop": self.var_autocrop.get(),
+            "grayscale": self.var_gray.get(),
+            "contraste": float(self.slider_contrast.get()),
+            "qualidade": int(self.slider_qual.get()),
+            "pagina_dupla": self.var_double_page.get(),
+            "resize": self.var_resize_mode.get(),
+            "pasta_saida": self.entry_saida.get().strip() or self.base_dir,
+            "autor": self.entry_autor.get().strip(),
+            "genero": self.entry_genero.get().strip(),
+            "ano": self.entry_ano.get().strip(),
+        }
+
+    def _salvar_preferencias(self):
+        """Grava as preferências (atômico); chamado ao alterar e ao fechar."""
+        if not getattr(self, "_pronto", False):
+            return
+        self.preferencias = self._coletar_preferencias()
+        self.base_dir = self.preferencias["pasta_saida"]
+        salvar_preferencias(self.preferencias)
+
+    def escolher_pasta_saida(self):
+        """Escolhe a pasta onde os arquivos convertidos serão salvos."""
+        pasta = filedialog.askdirectory(
+            title="Pasta de saída", initialdir=self.base_dir
+            if os.path.isdir(self.base_dir) else None)
+        if pasta:
+            self.base_dir = pasta
+            self.entry_saida.delete(0, "end")
+            self.entry_saida.insert(0, pasta)
+            self._salvar_preferencias()
+
+    def abrir_pasta_saida(self):
+        """Abre a pasta de saída no gerenciador de arquivos do sistema."""
+        pasta = self.entry_saida.get().strip() or self.base_dir
+        self.base_dir = pasta
+        if not abrir_pasta(pasta):
+            messagebox.showerror(
+                "Erro", f"Não consegui abrir a pasta:\n{pasta}")
+
+    def get_metadata_extra(self):
+        """Autor/gênero/ano preenchidos; ano inválido devolve None (avisar)."""
+        ano = self.entry_ano.get().strip()
+        if ano and not (ano.isdigit() and len(ano) == 4):
+            return None
+        extras = {}
+        if self.entry_autor.get().strip():
+            extras["autor"] = self.entry_autor.get().strip()
+        if self.entry_genero.get().strip():
+            extras["genero"] = self.entry_genero.get().strip()
+        if ano:
+            extras["ano"] = int(ano)
+        return extras
+
+    def cancelar(self):
+        """Pede o cancelamento seguro do download/conversão em andamento."""
+        self.cancel_event.set()
+        self.btn_cancel.configure(state="disabled", text="Cancelando...")
+        self.lbl_status_geral.configure(
+            text="Cancelando com segurança (o progresso fica salvo)...")
+
+    def _inicio_trabalho(self):
+        """Prepara a tela para download/conversão: cancelar liberado."""
+        self.cancel_event = threading.Event()
+        self._salvar_preferencias()
+        self.btn_cancel.configure(state="normal", text="Cancelar")
+        self.lbl_status_geral.configure(text="")
+
+    def _fim_trabalho(self):
+        """Volta a tela ao estado de repouso ao terminar/cancelar."""
+        self.btn_cancel.configure(state="disabled", text="Cancelar")
+
     # ------------------------------------------------------------------
     # Presets e opções
     # ------------------------------------------------------------------
@@ -234,6 +400,7 @@ class MangaApp(ctk.CTk):
                 widget.configure(state="disabled")
         else:
             self.combo_fmt.configure(state="readonly")
+        self._salvar_preferencias()
 
     def get_options(self):
         """Opções atuais da interface, no formato esperado pelo motor/conversor."""
@@ -382,24 +549,36 @@ class MangaApp(ctk.CTk):
         if not fila:
             messagebox.showwarning("Aviso", "Nenhum capítulo carregado para baixar.")
             return
+        extras = self.get_metadata_extra()
+        if extras is None:
+            messagebox.showerror("Aviso", "Ano inválido: use 4 dígitos (ex.: 2024).")
+            return
         for widget in self.widgets:
             widget["lbl_status"].configure(text="Aguardando...", text_color="gray")
         self.btn_go.configure(state="disabled")
         self.progress_bar.set(0)
-        threading.Thread(target=self._thread_download, args=(fila,), daemon=True).start()
+        self._inicio_trabalho()
+        threading.Thread(target=self._thread_download,
+                         args=(fila, extras), daemon=True).start()
 
-    def _thread_download(self, fila):
+    def _thread_download(self, fila, extras):
         """Executa a fila e mostra o resumo real (completos x incompletos)."""
         formato = self.combo_fmt.get()
         opcoes = self.get_options()
         resumo = self.engine.download_queue(
             fila, self.base_dir, formato, self._update_status,
-            self.info.get("title", "Manga"), opcoes)
+            self.info.get("title", "Manga"), opcoes,
+            cancel_event=self.cancel_event, metadata_extra=extras)
         logger.info("Lote concluído: %s", resumo)
         texto = (f"Capítulos completos: {resumo['completos']}/{resumo['capitulos']}\n"
                  f"Incompletos: {resumo['incompletos']}")
+        if resumo.get("cancelados"):
+            texto += (f"\nCancelados: {resumo['cancelados']} "
+                      "(retome depois: o progresso foi salvo)")
         self.after(0, lambda: [
             self.btn_go.configure(state="normal"),
+            self._fim_trabalho(),
+            self.lbl_status_geral.configure(text=texto.replace("\n", " · ")),
             messagebox.showinfo("Concluído", f"Processamento terminado!\n\n{texto}"),
         ])
 
@@ -407,6 +586,8 @@ class MangaApp(ctk.CTk):
         """Atualiza status do capítulo e barra de progresso (na thread da UI)."""
         if mensagem.startswith("Pronto"):
             cor = "green"
+        elif mensagem.startswith("Cancelado"):
+            cor = "gray"
         elif mensagem.startswith("Incompleto"):
             cor = "red"
         else:
@@ -421,21 +602,29 @@ class MangaApp(ctk.CTk):
         diretorio = filedialog.askdirectory(title="Selecione a pasta principal do mangá")
         if not diretorio:
             return
+        extras = self.get_metadata_extra()
+        if extras is None:
+            messagebox.showerror("Aviso", "Ano inválido: use 4 dígitos (ex.: 2024).")
+            return
         formato = self.combo_fmt.get()
         opcoes = self.get_options()
         self.btn_local.configure(text="Processando...", state="disabled")
         self.btn_go.configure(state="disabled")
         self.progress_bar.set(0)
+        self._inicio_trabalho()
         threading.Thread(target=self._thread_local_conversion,
-                         args=(diretorio, formato, opcoes), daemon=True).start()
+                         args=(diretorio, formato, opcoes, extras),
+                         daemon=True).start()
 
-    def _thread_local_conversion(self, diretorio, formato, opcoes):
+    def _thread_local_conversion(self, diretorio, formato, opcoes, extras):
         """Converte as pastas locais fora da thread da interface."""
         sucesso = self.engine.convert_local_volumes(
-            diretorio, formato, self._update_local_status, opcoes)
+            diretorio, formato, self._update_local_status, opcoes,
+            cancel_event=self.cancel_event, metadata_extra=extras)
         logger.info("Conversão local concluída (sucesso=%s).", sucesso)
         self.after(0, lambda: [
             self.btn_go.configure(state="normal"),
+            self._fim_trabalho(),
             self.btn_local.configure(text="Converter pastas locais", state="normal"),
             messagebox.showinfo(
                 "Concluído",
@@ -451,7 +640,8 @@ class MangaApp(ctk.CTk):
         ])
 
     def on_close(self):
-        """Ao fechar, limpa o cache de capítulos e encerra a janela."""
+        """Ao fechar, salva preferências, limpa o cache e encerra a janela."""
+        self._salvar_preferencias()
         if self.info.get("title"):
             try:
                 self.engine.clear_cache(self.base_dir, self.info["title"])

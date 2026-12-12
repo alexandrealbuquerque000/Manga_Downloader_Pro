@@ -65,6 +65,47 @@ def normalizar_dominio(chave):
     return texto[4:] if texto.startswith("www.") else texto
 
 
+def validar_links(linhas):
+    """Valida os links colados: só http/https, sem credencial embutida.
+
+    Devolve ``(validos, invalidos, duplicados)``: os links aceitos na
+    ordem colada (duplicados removidos), quantas linhas não vazias foram
+    rejeitadas e quantas eram repetidas. URL com usuário/senha embutidos
+    (``https://user:senha@site/...``) é rejeitada para a credencial não
+    vazar para logs, manifesto nem histórico.
+    """
+    validos, vistos = [], set()
+    invalidos = duplicados = 0
+    for linha in linhas or []:
+        url = str(linha or "").strip()
+        if not url:
+            continue
+        partes = urlparse(url)
+        if (partes.scheme not in ("http", "https") or not partes.netloc
+                or partes.username or partes.password):
+            invalidos += 1
+            continue
+        if url in vistos:
+            duplicados += 1
+            continue
+        vistos.add(url)
+        validos.append(url)
+    return validos, invalidos, duplicados
+
+
+def _metadados_extras(metadata_extra):
+    """Só autor/gênero/ano preenchidos e sãos; vazio não vira metadado."""
+    extras = {}
+    for chave in ("autor", "genero"):
+        valor = str((metadata_extra or {}).get(chave, "") or "").strip()
+        if valor:
+            extras[chave] = valor[:200]
+    ano = str((metadata_extra or {}).get("ano", "") or "").strip()
+    if ano.isdigit() and len(ano) == 4:
+        extras["ano"] = int(ano)
+    return extras
+
+
 def carregar_sites(caminho):
     """Lê o sites.json devolvendo ``{dominio: regras}`` já normalizado."""
     with open(caminho, encoding="utf-8") as arquivo:
@@ -147,6 +188,19 @@ def manifesto_confere(pasta_capitulo):
     return bool(manifesto.get("arquivos"))
 
 
+def _ler_manifesto(pasta_capitulo):
+    """Manifesto gravado na pasta, ou None se ausente/ilegível."""
+    caminho = Path(pasta_capitulo) / MANIFEST_FILENAME
+    if not caminho.is_file():
+        return None
+    try:
+        manifesto = json.loads(caminho.read_text(encoding="utf-8"))
+        return manifesto if isinstance(manifesto, dict) else None
+    except (OSError, json.JSONDecodeError) as erro:
+        logger.warning("Manifesto ilegível em %s: %s", pasta_capitulo, erro)
+        return None
+
+
 class MangaEngine:
     """Analisa links, baixa capítulos com conferência e converte a fila."""
 
@@ -225,9 +279,23 @@ class MangaEngine:
         return None
 
     def analyze_links(self, urls, manga_title):
-        """Analisa os links e devolve (info, capítulos ordenados, mensagem)."""
+        """Analisa os links e devolve (info, capítulos ordenados, mensagem).
+
+        Links inválidos/duplicados são descartados antes de qualquer
+        requisição, e a mensagem final diz quantos foram ignorados.
+        """
         info = {"title": manga_title}
         mensagens = []
+        urls, invalidos, duplicados = validar_links(urls)
+        if invalidos:
+            mensagens.append(
+                f"{invalidos} linha(s) inválida(s) ignorada(s) "
+                "(só links http/https, sem senha na URL). ")
+        if duplicados:
+            mensagens.append(f"{duplicados} link(s) duplicado(s) ignorado(s). ")
+        if not urls:
+            return None, None, ("".join(mensagens)
+                                or "Nenhum link válido foi encontrado.")
 
         # Um exemplo de URL por domínio, para resolver as regras uma vez só.
         exemplos = {}
@@ -281,7 +349,8 @@ class MangaEngine:
 
         if not capitulos:
             logger.warning("Nenhum link de site suportado foi encontrado.")
-            return None, None, "Nenhum link de site suportado foi encontrado."
+            return None, None, ("".join(mensagens)
+                                + "Nenhum link de site suportado foi encontrado.")
         capitulos.sort(key=lambda capitulo: capitulo["num"])
         return info, capitulos, ("OK" if not mensagens else "".join(mensagens))
 
@@ -428,48 +497,87 @@ class MangaEngine:
                      url, self.tentativas, ultimo_erro)
         return False
 
-    def _baixar_capitulo(self, item, pasta_capitulo):
+    def _baixar_capitulo(self, item, pasta_capitulo, cancel_event=None):
         """Baixa o capítulo conferindo cada página; devolve (ok, total).
 
-        Reaproveita o cache apenas se o manifesto conferir por completo.
+        Reaproveita o cache se o manifesto conferir por completo. Se uma
+        tentativa anterior parou no meio (cancelamento/falha), retoma do
+        manifesto: páginas já baixadas e conferidas não são baixadas de
+        novo. Com ``cancel_event`` acionado, para entre páginas, grava o
+        manifesto parcial (nunca marca completo) e devolve a contagem do
+        que concluiu.
         """
         pasta = Path(pasta_capitulo)
         pasta.mkdir(parents=True, exist_ok=True)
         if manifesto_confere(pasta):
-            manifesto = json.loads((pasta / MANIFEST_FILENAME).read_text(encoding="utf-8"))
+            manifesto = _ler_manifesto(pasta)
             total = len(manifesto["arquivos"])
             logger.info("Capítulo reaproveitado do cache (manifesto confere): %s", pasta.name)
             return total, total
 
-        urls = self._extrair_urls_imagens(item)
+        def cancelado():
+            return cancel_event is not None and cancel_event.is_set()
+
+        # Retomada: URLs e páginas boas da tentativa anterior, se houver.
+        anterior = _ler_manifesto(pasta) or {}
+        urls = list(anterior.get("urls_esperadas") or [])
+        ja_baixadas = {}
+        for registro in anterior.get("arquivos", []):
+            nome = registro.get("nome", "")
+            arquivo = pasta / nome
+            if nome and arquivo.is_file() and arquivo.stat().st_size == registro.get("tamanho"):
+                ja_baixadas[nome] = True
+
+        if not urls:
+            if cancelado():
+                return 0, 0
+            urls = self._extrair_urls_imagens(item)
         if not urls:
             logger.error("Nenhuma imagem encontrada em %s", item["url"])
             gravar_manifesto(pasta, [], [])
             return 0, 0
 
-        # Baixa em paralelo e CONFERE o resultado de cada future.
-        resultados = {}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
-            futuros = {
-                executor.submit(
-                    self._save_image_file, url,
-                    str(pasta / f"{indice:04d}.jpg"), item["url"]): f"{indice:04d}.jpg"
-                for indice, url in enumerate(urls, 1)
-            }
-            for futuro in concurrent.futures.as_completed(futuros):
-                nome = futuros[futuro]
-                try:
-                    resultados[nome] = bool(futuro.result())
-                except Exception as erro:  # erro inesperado também conta como falha
-                    logger.error("Erro inesperado baixando %s: %s", nome, erro)
-                    resultados[nome] = False
+        nomes = [f"{indice:04d}.jpg" for indice in range(1, len(urls) + 1)]
+        resultados = {nome: True for nome in ja_baixadas if nome in nomes}
+        pendentes = [(url, nome) for url, nome in zip(urls, nomes)
+                     if nome not in resultados]
 
-        # Limpeza em quarentena só depois de baixar tudo; o manifesto
-        # registra as páginas que ficaram (as válidas para conversão).
-        self.clean_chapter_images(pasta)
+        if pendentes and not cancelado():
+            # Baixa em paralelo e CONFERE o resultado de cada future.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+                futuros = {
+                    executor.submit(
+                        self._save_image_file, url,
+                        str(pasta / nome), item["url"]): nome
+                    for url, nome in pendentes
+                }
+                for futuro in concurrent.futures.as_completed(futuros):
+                    nome = futuros[futuro]
+                    try:
+                        resultados[nome] = bool(futuro.result())
+                    except Exception as erro:
+                        logger.error("Erro inesperado baixando %s: %s", nome, erro)
+                        resultados[nome] = False
+                    if cancelado():
+                        # Não inicia o que ainda não começou; o que já está
+                        # em andamento termina e é conferido normalmente.
+                        for outro in futuros:
+                            outro.cancel()
+
         arquivos_ok = sorted(
             nome for nome, ok in resultados.items()
             if ok and (pasta / nome).is_file())
+        if cancelado():
+            # Manifesto parcial e honesto: retomar depois continua daqui.
+            gravar_manifesto(pasta, urls, arquivos_ok)
+            logger.info("Capítulo cancelado com %s/%s páginas: %s",
+                        len(arquivos_ok), len(urls), pasta.name)
+            return len(arquivos_ok), len(urls)
+
+        # Limpeza em quarentena só com o download encerrado; o manifesto
+        # registra as páginas que ficaram (as válidas para conversão).
+        self.clean_chapter_images(pasta)
+        arquivos_ok = [nome for nome in arquivos_ok if (pasta / nome).is_file()]
         gravar_manifesto(pasta, urls, arquivos_ok)
         return len(arquivos_ok), len(urls)
 
@@ -477,13 +585,19 @@ class MangaEngine:
     # Fila completa: agrupa por volume, baixa e converte
     # ------------------------------------------------------------------
     def download_queue(self, queue, base_path, format_type, status_callback,
-                       manga_title, options):
-        """Processa a fila e devolve o resumo {capítulos, completos, falhas}.
+                       manga_title, options, cancel_event=None,
+                       metadata_extra=None):
+        """Processa a fila e devolve o resumo da execução.
 
         O status de cada capítulo reporta a contagem real de páginas:
-        ``Pronto (12/12)`` ou ``Incompleto (10/12)`` — nunca um "pronto"
-        genérico escondendo página faltante.
+        ``Pronto (12/12)``, ``Incompleto (10/12)`` ou ``Cancelado (5/12)``
+        — nunca um "pronto" genérico escondendo página faltante. Com
+        ``cancel_event`` acionado, para entre capítulos (e entre páginas,
+        dentro do capítulo), não gera arquivo final do volume interrompido
+        e o resumo traz quantos capítulos concluíram antes do cancelamento.
+        ``metadata_extra`` leva autor/gênero/ano opcionais aos metadados.
         """
+        extras = _metadados_extras(metadata_extra)
         manga_path = caminho_seguro(base_path, manga_title)
         manga_path.mkdir(parents=True, exist_ok=True)
         serie = sanitizar_nome(manga_title)
@@ -501,24 +615,37 @@ class MangaEngine:
 
         total_capitulos = len(queue)
         processados = 0
-        resumo = {"capitulos": total_capitulos, "completos": 0, "incompletos": 0}
+        resumo = {"capitulos": total_capitulos, "completos": 0,
+                  "incompletos": 0, "cancelados": 0}
+
+        def cancelado():
+            return cancel_event is not None and cancel_event.is_set()
 
         for chave, dados in volumes.items():
+            if cancelado():
+                break
             capitulos = dados["chapters"]
             capa_final = (MangaConverter.prepare_cover(dados["cover"], str(manga_path), options)
                           if dados["cover"] else None)
             pastas_processadas = []
             for item in capitulos:
+                if cancelado():
+                    break
                 pasta_capitulo = caminho_seguro(manga_path, item["folder"])
                 status_callback(item["gui_id"], "Baixando...",
                                 processados / total_capitulos if total_capitulos else 1.0)
                 try:
-                    ok, total = self._baixar_capitulo(item, pasta_capitulo)
+                    ok, total = self._baixar_capitulo(item, pasta_capitulo,
+                                                      cancel_event=cancel_event)
                 except Exception as erro:
                     logger.error("Erro no capítulo %s: %s", item["url"], erro)
                     ok, total = 0, 0
                 processados += 1
-                if total > 0 and ok == total:
+                if cancelado() and not (total > 0 and ok == total):
+                    resumo["cancelados"] += 1
+                    mensagem = f"Cancelado ({ok}/{total})"
+                    logger.info("Capítulo %s %s.", item["name"], mensagem)
+                elif total > 0 and ok == total:
                     resumo["completos"] += 1
                     mensagem = f"Pronto ({ok}/{total})"
                 else:
@@ -529,17 +656,23 @@ class MangaEngine:
                                 processados / total_capitulos if total_capitulos else 1.0)
                 pastas_processadas.append(str(pasta_capitulo))
 
+            if cancelado():
+                # Volume interrompido não vira arquivo final pela metade;
+                # o manifesto permite retomar e converter depois.
+                break
             # Nome de saída padronizado + metadados para a biblioteca.
             if dados["is_individual"]:
                 unico = capitulos[0]
                 nome_saida = nome_saida_padronizado(serie, capitulo=unico["num"])
-                metadata = {"serie": serie, "capitulo": unico["num"], "titulo": nome_saida}
+                metadata = {"serie": serie, "capitulo": unico["num"],
+                            "titulo": nome_saida, **extras}
             else:
                 numero_volume = extrair_numero_volume(chave)
                 nome_saida = (nome_saida_padronizado(serie, volume=numero_volume)
                               if numero_volume is not None
                               else sanitizar_nome(f"{serie} - {chave}"))
-                metadata = {"serie": serie, "volume": numero_volume, "titulo": nome_saida}
+                metadata = {"serie": serie, "volume": numero_volume,
+                            "titulo": nome_saida, **extras}
             destino = str(caminho_seguro(manga_path, nome_saida))
             self._convert_format(format_type, pastas_processadas, destino,
                                  capa_final, options,
@@ -563,8 +696,15 @@ class MangaEngine:
         return conversor(paths, dest, cover, options,
                          cover_source=cover_source, metadata=metadata)
 
-    def convert_local_volumes(self, manga_path, format_type, status_callback, options):
-        """Converte pastas locais (volume/capítulo) sem baixar nada."""
+    def convert_local_volumes(self, manga_path, format_type, status_callback,
+                              options, cancel_event=None, metadata_extra=None):
+        """Converte pastas locais (volume/capítulo) sem baixar nada.
+
+        Com ``cancel_event`` acionado, para entre volumes sem gerar o
+        arquivo do volume interrompido e reporta "Cancelado" com a
+        contagem de volumes concluídos.
+        """
+        extras = _metadados_extras(metadata_extra)
         try:
             base = Path(manga_path)
             volumes = sorted(d for d in base.iterdir() if d.is_dir()
@@ -574,6 +714,11 @@ class MangaEngine:
                 return False
             serie = sanitizar_nome(base.name)
             for indice, volume_path in enumerate(volumes):
+                if cancel_event is not None and cancel_event.is_set():
+                    status_callback(
+                        f"Cancelado ({indice}/{len(volumes)} volumes)",
+                        indice / len(volumes))
+                    return False
                 status_callback(f"Convertendo {volume_path.name}...",
                                 indice / len(volumes))
                 subpastas = sorted(d for d in volume_path.iterdir() if d.is_dir()
@@ -589,7 +734,8 @@ class MangaEngine:
                 nome_saida = (nome_saida_padronizado(serie, volume=numero_volume)
                               if numero_volume is not None
                               else sanitizar_nome(f"{serie} - {volume_path.name}"))
-                metadata = {"serie": serie, "volume": numero_volume, "titulo": nome_saida}
+                metadata = {"serie": serie, "volume": numero_volume,
+                            "titulo": nome_saida, **extras}
                 destino = str(caminho_seguro(base, nome_saida))
                 self._convert_format(format_type, pastas, destino, capa_final,
                                      options, cover_source=capa_local,

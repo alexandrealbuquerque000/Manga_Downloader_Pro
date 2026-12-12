@@ -1,38 +1,63 @@
+<div align="center">
+
 # 📚 Manga Downloader Pro
 
-Aplicativo desktop em **Python 3.13 + CustomTkinter** para baixar capítulos de
-mangá e convertê-los para **EPUB, PDF e CBZ**, com presets para e-readers
-(Kindle Paperwhite 11) e tablets (Galaxy Tab S10 Lite).
+**Baixe capítulos de mangá e converta para EPUB, PDF e CBZ — otimizados
+para Kindle, tablets e bibliotecas como Jellyfin, Kavita e Komga.**
 
-Projeto novo e separado, construído a partir da auditoria do MangaDl: mantém
-todas as funções originais e corrige os pontos críticos encontrados —
-download com conferência de cada página, validação de imagem, retry com
-backoff, quarentena em vez de exclusão de páginas, manifesto de capítulo
-para o cache não aceitar capítulo incompleto, nomes de arquivo seguros e
-metadados `ComicInfo.xml` mais completos para Jellyfin/Kavita/Komga.
+[![Última release](https://img.shields.io/github/v/release/alexandrealbuquerque000/Manga_Downloader_Pro?label=release&color=00a8cc)](https://github.com/alexandrealbuquerque000/Manga_Downloader_Pro/releases/latest)
+[![Build Windows](https://img.shields.io/github/actions/workflow/status/alexandrealbuquerque000/Manga_Downloader_Pro/build-windows.yml?label=build%20%2B%20testes)](https://github.com/alexandrealbuquerque000/Manga_Downloader_Pro/actions/workflows/build-windows.yml)
+[![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green.svg)](LICENSE)
+
+### ⬇️ [Baixar o executável para Windows](https://github.com/alexandrealbuquerque000/Manga_Downloader_Pro/releases/latest)
+
+Baixe o `Manga_Downloader_Pro-Windows.zip` da última release, extraia e abra
+o `Manga_Downloader_Pro.exe`. **Não precisa instalar Python nem nada.**
+
+</div>
+
+---
 
 ## ✨ Funções
 
-- **Interface** CustomTkinter em modo escuro, presets de dispositivo e
-  barras de progresso em tempo real.
-- **Download** por regras de seletores no `sites.json`, com três estratégias
-  de extração (HTMX, JSON em scripts e varredura clássica de imagens) e
-  detecção automática de site conhecido.
-- **Confiabilidade:** cada página baixada é validada como imagem de verdade,
-  falhas têm retry com backoff e o capítulo só é dado como pronto com a
-  contagem de sucessos/falhas reportada na tela e no log.
-- **Processamento de imagem:** auto-crop de bordas, página dupla
-  (dividir/rotacionar/manter, com ordem RTL), fatiamento de webtoon,
-  redimensionamento Keep/Stretch/Zoom, tons de cinza, contraste e qualidade.
-- **Volumes e capas:** agrupe capítulos em volumes, atribua capa e gere
-  nomes padronizados (`Serie - Vol 01 Cap 001.cbz`).
-- **Conversão local:** transforme pastas de imagens já baixadas sem baixar
-  nada de novo.
-- **Formatos:** EPUB fixed-layout com leitura RTL para Kindle, PDF com
-  sumário por capítulo e CBZ com `ComicInfo.xml` (série, volume, número,
-  idioma e preto-e-branco refletindo o grayscale).
+| Área | O que faz |
+| --- | --- |
+| 📱 **Presets de aparelho** | Kindle Paperwhite 11 (EPUB, RTL, auto-crop, cinza), Galaxy Tab S10 Lite (CBZ) e Custom totalmente editável |
+| ⬇️ **Download conferido** | Cada página é validada como imagem de verdade, com retry; o capítulo termina como `Pronto (12/12)`, `Incompleto (10/12)` ou `Cancelado (5/12)` |
+| ⏸️ **Cancelar e retomar** | Botão Cancelar para com segurança entre páginas/capítulos; o manifesto guarda o progresso e a retomada não rebaixa o que já veio |
+| 🔗 **Links validados** | Só http/https, sem senha embutida na URL, duplicados removidos e aviso de quantas linhas foram ignoradas |
+| 🖼️ **Processamento de imagem** | Auto-crop de bordas, página dupla (dividir/rotacionar/manter, ordem RTL), fatiamento de webtoon, resize Keep/Stretch/Zoom, tons de cinza, contraste e qualidade — em paralelo, sem mudar a ordem das páginas |
+| 📁 **Volumes e capas** | Agrupe capítulos em volumes, atribua capa e gere nomes padronizados (`Serie - Vol 01 Cap 001.cbz`) |
+| 🏷️ **Metadados** | `ComicInfo.xml` completo (série, volume, número, idioma, preto-e-branco) mais autor, gênero e ano opcionais em CBZ, PDF e EPUB |
+| 📂 **Conversão local** | Transforme pastas de imagens já baixadas em EPUB/PDF/CBZ sem baixar nada de novo |
+| 💾 **Preferências lembradas** | Preset, ajustes, pasta de saída e últimos metadados são restaurados ao abrir (links nunca são salvos) |
+| 🛡️ **Segurança dos arquivos** | Páginas suspeitas vão para quarentena `_removidas/` (nada é apagado), nomes seguros para Windows e cache que não aceita capítulo incompleto |
 
-## 🚀 Como rodar
+Formatos gerados:
+
+- **EPUB** fixed-layout (pré-paginado), com leitura RTL e sumário por capítulo — ideal para Kindle.
+- **PDF** com sumário clicável por capítulo e metadados de título/autor.
+- **CBZ** com `ComicInfo.xml` para Jellyfin, Kavita e Komga agruparem a biblioteca.
+
+## 🚀 Instalação
+
+### Pelo executável (Windows, recomendado)
+
+1. Baixe o `Manga_Downloader_Pro-Windows.zip` na [última release](https://github.com/alexandrealbuquerque000/Manga_Downloader_Pro/releases/latest).
+2. Extraia o `.zip` em qualquer pasta.
+3. Abra o `Manga_Downloader_Pro.exe`.
+
+> Como o executável não tem assinatura digital, o Windows SmartScreen pode
+> mostrar um aviso na primeira abertura: clique em **Mais informações** →
+> **Executar assim mesmo**. Cada release traz também o arquivo
+> `Manga_Downloader_Pro-Windows.zip.sha256` para conferir a integridade do
+> download.
+
+O `sites.json` fica ao lado do executável e pode ser editado sem
+recompilar; se ele não estiver lá, o programa usa a cópia embutida.
+
+### Pelo código-fonte
 
 Requer [uv](https://docs.astral.sh/uv/) instalado. Na pasta do projeto:
 
@@ -41,31 +66,23 @@ uv sync                  # cria o ambiente e instala as dependências
 uv run python main.py    # abre a janela do programa
 ```
 
-## 🧪 Testes
+## 🧭 Como usar
 
-Os testes rodam offline, com imagens sintéticas (sem acessar nenhum site):
+1. **Escolha o perfil do aparelho** na barra lateral (ou monte o seu em *Custom*).
+2. **Digite o título do mangá** e cole os links dos capítulos, um por linha.
+3. Clique em **CARREGAR LINKS** e confira a lista de capítulos encontrada.
+4. *(Opcional)* Marque capítulos para **atribuir volume e capa**, e preencha
+   autor/gênero/ano para os metadados.
+5. Confira a **pasta de saída** (o botão *Abrir pasta* mostra onde os
+   arquivos vão parar) e clique em **Iniciar download**.
+6. Acompanhe o status de cada capítulo. Se precisar parar, use **Cancelar**:
+   o progresso fica salvo e é só iniciar de novo para continuar de onde parou.
 
-```bash
-uv sync --group dev
-uv run pytest
-```
+Para converter imagens que você já tem no computador, use
+**Converter pastas locais** e escolha a pasta principal do mangá (com uma
+subpasta por volume/capítulo).
 
-## 🗂️ Estrutura
-
-```
-main.py                     ponto de entrada
-sites.json                  seletores por site (chave = domínio)
-src/
-  ui/app_window.py          janela CustomTkinter
-  core/engine.py            análise de links, download e fila
-  core/config.py            constantes e presets de dispositivo
-  core/paths.py             sanitização de nomes e caminhos seguros
-  core/logger.py            logger do programa
-  converters/manga_converter.py   processamento de imagem e EPUB/PDF/CBZ
-tests/                      testes offline (conversores, nomes, sites, cache)
-```
-
-## ⚙️ Adicionar um site
+### Adicionar um site
 
 Edite o `sites.json` com o domínio como chave e os seletores CSS do
 contêiner de imagens e do título do capítulo:
@@ -82,33 +99,74 @@ contêiner de imagens e do título do capítulo:
 ```
 
 Chaves com URL completa (`https://www.exemplo.com`) também são aceitas: o
-programa normaliza para o domínio ao carregar.
+programa normaliza para o domínio ao carregar. Sites desconhecidos passam
+por detecção automática usando os seletores já conhecidos.
 
-## 📁 Onde ficam os arquivos
+## 🗂️ Estrutura do projeto
 
-Os capítulos baixados e os arquivos convertidos vão para `Downloads_Manga/`.
-Cada pasta de capítulo guarda um `_manifesto.json` com as páginas esperadas
-— é ele que impede reaproveitar um capítulo baixado pela metade. Páginas
-suspeitas na limpeza vão para `_removidas/` dentro do capítulo, nunca são
-apagadas de verdade.
+```
+main.py                     ponto de entrada
+sites.json                  seletores por site (chave = domínio)
+preferencias.json           ajustes salvos (gerado ao usar o programa)
+src/
+  ui/app_window.py          janela CustomTkinter (só apresentação)
+  core/engine.py            análise de links, download conferido e fila
+  core/preferences.py       preferências persistentes (gravação atômica)
+  core/config.py            constantes, presets e localização de arquivos
+  core/paths.py             nomes/caminhos seguros e abrir pasta de saída
+  core/logger.py            logger do programa
+  converters/manga_converter.py
+                            processamento de imagem e EPUB/PDF/CBZ
+tests/                      testes offline com imagens sintéticas
+docs/ARQUITETURA.md         organização e regras do código
+.github/workflows/          build do executável Windows + release
+```
 
-## 📦 Versões e releases
+Detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md). Os capítulos
+baixados ficam em subpastas da pasta de saída, cada um com um
+`_manifesto.json` que registra as páginas esperadas — é ele que impede
+reaproveitar capítulo incompleto e permite retomar após cancelar. Páginas
+suspeitas na limpeza vão para `_removidas/`, nunca são apagadas de verdade.
 
-O projeto segue [Versionamento Semântico](https://semver.org/lang/pt-BR/) e
-registra cada alteração no [CHANGELOG.md](CHANGELOG.md). Cada versão
-publicada aparece em **Releases** com o executável do Windows anexado. O
-processo completo de manutenção está em [CONTRIBUTING.md](CONTRIBUTING.md) e
-a organização do código em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+## 🧪 Testes
 
-## 🪟 Executável para Windows
+Os testes rodam **offline**, com imagens sintéticas e HTTP simulado — nenhum
+site é acessado:
 
-Não precisa instalar Python para testar: baixe o
-`Manga_Downloader_Pro-Windows.zip` na aba **Releases** (ou no artefato do
-build em **Actions > Build Windows**), extraia e abra o
-`Manga_Downloader_Pro.exe`. O `sites.json` vai ao lado do executável e pode
-ser editado sem recompilar; se ele não estiver lá, o programa usa a cópia
-embutida no `.exe`.
+```bash
+uv sync --group dev
+uv run pytest
+```
 
-Para gerar um executável novo: **Actions > Build Windows > Run workflow**
-(artefato para download) ou publique uma tag `vX.Y.Z` (cria a Release com o
-`.zip`). O build roda os testes antes de empacotar com PyInstaller.
+Cobrem os conversores (CBZ/EPUB/PDF válidos e metadados), download
+conferido, cancelamento e retomada, manifesto/cache, quarentena,
+preferências, validação de links, sanitização de nomes e o processamento
+paralelo preservando a ordem das páginas. O build da release roda a suíte
+inteira antes de empacotar o executável.
+
+## 📦 Versionamento e releases
+
+O projeto segue [Versionamento Semântico](https://semver.org/lang/pt-BR/)
+(`MAIOR.MENOR.CORREÇÃO`) e registra cada alteração no
+[CHANGELOG.md](CHANGELOG.md). Cada versão publicada aparece em
+[Releases](https://github.com/alexandrealbuquerque000/Manga_Downloader_Pro/releases)
+com tag `vX.Y.Z`, o executável do Windows em `.zip` e o checksum SHA256.
+O processo completo de manutenção está em [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## 🔒 Segurança e privacidade
+
+- O programa roda **100% local**: não envia dados para nenhum servidor além
+  de baixar as páginas dos links que você colar.
+- Preferências salvas são só ajustes da interface — **links nunca são
+  gravados**, e links com senha embutida na URL são rejeitados.
+- Nenhum arquivo é apagado de verdade durante o uso: páginas suspeitas vão
+  para a quarentena `_removidas/`.
+- Para relatar uma vulnerabilidade, veja [SECURITY.md](SECURITY.md).
+
+> Use o programa apenas para conteúdo que você tem direito de baixar e
+> guardar para uso pessoal, respeitando os termos de cada site.
+
+## 📄 Licença
+
+Distribuído sob a licença [MIT](LICENSE). Copyright (c) 2020 Alexandre
+Albuquerque.

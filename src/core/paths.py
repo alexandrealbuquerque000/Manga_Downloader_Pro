@@ -6,7 +6,10 @@ reservados) nem apontar para fora da pasta de destino (``..``, separadores).
 Toda criação/remoção de caminho do programa passa por este módulo.
 """
 
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 # Caracteres proibidos em nomes de arquivo no Windows, mais os separadores.
@@ -74,3 +77,25 @@ def nome_saida_padronizado(serie, volume=None, capitulo=None):
         texto = f"{numero:03.0f}" if numero == int(numero) else f"{numero:06.2f}".rstrip("0")
         partes.append(f"Cap {texto}")
     return " - ".join(partes)
+
+
+def abrir_pasta(caminho):
+    """Abre a pasta no gerenciador de arquivos do sistema, sem usar shell.
+
+    Windows usa ``os.startfile``; macOS, ``open``; Linux, ``xdg-open`` —
+    sempre com a lista de argumentos separada, então um caminho com
+    espaços ou caracteres especiais nunca vira comando. A pasta é criada
+    se ainda não existir. Devolve True se conseguiu abrir.
+    """
+    pasta = Path(caminho).expanduser()
+    try:
+        pasta.mkdir(parents=True, exist_ok=True)
+        if sys.platform.startswith("win"):
+            os.startfile(str(pasta))  # mecanismo padrão do Windows
+        elif sys.platform == "darwin":
+            subprocess.run(["open", str(pasta)], check=True)
+        else:
+            subprocess.run(["xdg-open", str(pasta)], check=True)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False

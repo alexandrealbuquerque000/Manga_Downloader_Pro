@@ -6,8 +6,9 @@ sites.json                  seletores por site (chave = domínio)
 src/
   ui/app_window.py          janela CustomTkinter (só apresentação)
   core/engine.py            análise de links, download conferido e fila
+  core/preferences.py       preferências persistentes (gravação atômica)
   core/config.py            constantes, presets e localização de arquivos
-  core/paths.py             sanitização de nomes e caminhos seguros
+  core/paths.py             nomes/caminhos seguros e abrir pasta de saída
   core/logger.py            logger do programa
   converters/manga_converter.py
                             processamento de imagem e EPUB/PDF/CBZ
@@ -23,3 +24,6 @@ Regras de organização:
 - Nenhuma página é apagada de verdade; suspeitas vão para `_removidas/`.
 - Cada capítulo guarda `_manifesto.json`; cache só é reaproveitado se o
   manifesto conferir arquivo por arquivo.
+- Cancelamento é cooperativo (`threading.Event`): o motor para entre
+  páginas/capítulos, grava manifesto parcial e nunca gera arquivo final
+  de volume interrompido; retomar reaproveita as páginas já conferidas.
