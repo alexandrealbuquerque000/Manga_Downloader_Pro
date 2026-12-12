@@ -1,0 +1,68 @@
+# Gera o executável do Windows (.exe) na nuvem do GitHub.
+# Dispare manualmente em Actions > Build Windows > Run workflow,
+# ou publique uma tag vX.Y.Z para também criar a Release com o .zip.
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar o uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Instalar dependências (Python 3.13)
+        run: uv sync --group dev
+
+      - name: Rodar os testes
+        run: uv run pytest -q
+
+      - name: Gerar o executável com PyInstaller
+        run: >
+          uv run pyinstaller --noconfirm --clean --onefile --windowed
+          --name Manga_Downloader_Pro
+          --collect-all customtkinter
+          --add-data "sites.json;."
+          main.py
+
+      - name: Montar o pacote para download
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pacote | Out-Null
+          Copy-Item dist/Manga_Downloader_Pro.exe pacote/
+          Copy-Item sites.json pacote/
+          Copy-Item README.md pacote/
+          Compress-Archive -Path pacote/* -DestinationPath Manga_Downloader_Pro-Windows.zip -Force
+          Get-Item Manga_Downloader_Pro-Windows.zip | Select-Object Name, Length
+
+      - name: Publicar o artefato do build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Manga_Downloader_Pro-Windows
+          path: Manga_Downloader_Pro-Windows.zip
+
+      - name: Criar ou atualizar a Release da versão
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $versao = (uv run python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])").Trim()
+          $tag = "v$versao"
+          $notas = "Executável para Windows: baixe o .zip, extraia e abra o Manga_Downloader_Pro.exe. Não precisa instalar Python. Detalhes da versão no CHANGELOG.md."
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag Manga_Downloader_Pro-Windows.zip --clobber
+          } else {
+            gh release create $tag Manga_Downloader_Pro-Windows.zip --title "Manga_Downloader_Pro $tag" --notes $notas
+          }
