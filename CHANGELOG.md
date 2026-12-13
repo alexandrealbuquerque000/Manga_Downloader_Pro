@@ -7,6 +7,29 @@ Windows anexado.
 
 ## [Não publicado]
 
+## [1.3.0] - 2026-12-12
+
+### Corrigido
+- **Manhwa/webtoon não é mais cortado nem esmagado.** Antes o resize
+  para a tela acontecia antes do fatiamento: uma tira longa (ex.:
+  800×10000) virava uma imagem estreita e de baixa resolução, e os
+  modos Zoom/Stretch cortavam ou distorciam. Agora a leitura vertical
+  preserva a largura original (sem ampliar; só reduz se passar da
+  largura do aparelho), ignora auto-crop/página dupla/resize e fatia a
+  altura em partes legíveis cuja soma reproduz a imagem inteira, na
+  ordem — em PDF (páginas de proporção exata), CBZ e EPUB (leitura
+  esquerda→direita). Qualidade mínima de 90 no manhwa.
+
+### Adicionado
+- **Tipo de leitura Automático/Mangá/Manhwa** na interface (salvo nas
+  preferências): o automático detecta manhwa/webtoon pela proporção
+  das páginas do capítulo inteiro.
+
+### Alterado
+- **Nova identidade visual:** paleta ameixa profunda/coral/menta,
+  cabeçalho e selo maiores, seletor de tipo de leitura em destaque e
+  cantos/espaçamentos mais generosos, sem remover nenhuma função.
+
 ## [1.2.0] - 2026-12-12
 
 ### Corrigido

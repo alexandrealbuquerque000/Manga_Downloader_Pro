@@ -209,8 +209,8 @@ def test_tema_cores_de_status_semanticas():
 
 
 def test_versao_consistente():
-    assert APP_VERSION == "1.2.0"
+    assert APP_VERSION == "1.3.0"
     pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "1.2.0"' in pyproject
+    assert 'version = "1.3.0"' in pyproject
     changelog = (RAIZ / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "## [1.2.0] - 2026-12-12" in changelog

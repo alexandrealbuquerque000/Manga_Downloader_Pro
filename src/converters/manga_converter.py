@@ -9,6 +9,7 @@ auto-crop vetorizado com Pillow (sem laço pixel a pixel em Python).
 import concurrent.futures
 import os
 import re
+import statistics
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -28,6 +29,48 @@ from src.core.logger import logger
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 _EXTENSOES_IMAGEM = (".jpg", ".jpeg", ".png", ".webp")
+
+# Tipos de leitura aceitos (interface usa os nomes com acento).
+TIPOS_LEITURA = ("Automático", "Mangá", "Manhwa")
+
+
+def normalizar_tipo_leitura(valor):
+    """Normaliza a escolha manual/automática do tipo de leitura."""
+    texto = str(valor or "Automático").strip().lower()
+    if texto in ("manhwa", "webtoon", "vertical"):
+        return "Manhwa"
+    if texto in ("mangá", "manga", "comum"):
+        return "Mangá"
+    return "Automático"
+
+
+def detectar_tipo_leitura(dimensoes):
+    """Detecta manhwa/webtoon pela proporção das páginas do capítulo.
+
+    Tira longa (altura/largura >= 1,8) em parte relevante do capítulo, ou
+    mediana de proporção alta (>= 1,55, acima da página comum ~1,41),
+    indica leitura vertical. A decisão é do capítulo inteiro, para não
+    misturar tratamentos entre páginas da mesma obra.
+    """
+    proporcoes = [a / float(l) for l, a in dimensoes if l > 0 and a > 0]
+    if not proporcoes:
+        return "Mangá"
+    longas = sum(1 for r in proporcoes if r >= WEBTOON_ASPECT_RATIO_THRESHOLD)
+    if longas / len(proporcoes) >= 0.3:
+        return "Manhwa"
+    if statistics.median(proporcoes) >= 1.55:
+        return "Manhwa"
+    return "Mangá"
+
+
+def tipo_efetivo(options, dimensoes=()):
+    """Tipo que vale para o capítulo: manual manda; automático detecta."""
+    escolha = normalizar_tipo_leitura((options or {}).get("tipo_leitura"))
+    if escolha != "Automático":
+        return escolha
+    if (options or {}).get("_tipo_detectado") in ("Mangá", "Manhwa"):
+        return options["_tipo_detectado"]
+    return detectar_tipo_leitura(dimensoes)
 
 
 class MangaConverter:
@@ -120,32 +163,40 @@ class MangaConverter:
 
     @staticmethod
     def _process_and_save_image(img, base_path, fmt, options=None, is_cover=False):
-        """Aplica crop/página dupla/cinza/contraste/resize e salva os JPEGs.
+        """Aplica os ajustes e salva os JPEGs, sem cortar manhwa/webtoon.
 
-        Devolve a lista de caminhos gerados (página dupla dividida e
-        webtoon fatiado geram mais de um arquivo).
+        Correção da v1.3.0: antes o resize para a tela acontecia ANTES do
+        fatiamento, então uma tira de 800x10000 virava ~116x1648 no preset
+        Kindle (largura esmagada, resolução destruída) e os modos Zoom/
+        Stretch cortavam ou distorciam. Agora, em leitura vertical
+        (manhwa), nunca cortamos nem esticamos: preservamos a largura
+        original (só reduzimos se ela passar da largura do aparelho, sem
+        ampliar) e fatiamos a altura em partes legíveis que, somadas,
+        reproduzem a imagem inteira, na ordem.
         """
         options = options or {}
         largura_alvo = int(options.get("width", 0))
         altura_alvo = int(options.get("height", 0))
         qualidade = int(options.get("quality", 85))
+        eh_manhwa = (not is_cover
+                     and tipo_efetivo(options, [(img.width, img.height)]) == "Manhwa")
 
-        if options.get("autocrop", False):
+        # Auto-crop só no mangá comum: na tira vertical ele pode comer
+        # respiros e balões encostados na borda.
+        if options.get("autocrop", False) and not eh_manhwa:
             img = MangaConverter.auto_crop_image(img)
 
-        # Página dupla: bem mais larga que alta (e não é capa).
+        # Página dupla: bem mais larga que alta (nunca em manhwa/capa).
         imagens = [img]
-        if not is_cover and img.width > img.height * 1.15:
+        if not is_cover and not eh_manhwa and img.width > img.height * 1.15:
             modo = options.get("double_page_mode", "Dividir")
             if modo == "Dividir":
                 metade = img.width // 2
                 esquerda = img.crop((0, 0, metade, img.height))
                 direita = img.crop((metade, 0, img.width, img.height))
-                # Em leitura oriental (RTL) a metade direita vem primeiro.
                 imagens = [direita, esquerda] if options.get("rtl", True) else [esquerda, direita]
             elif modo == "Rotacionar":
                 imagens = [img.rotate(-90, expand=True)]
-            # "Manter": deixa a página dupla como está.
 
         caminhos = []
         for indice, sub_img in enumerate(imagens):
@@ -154,32 +205,43 @@ class MangaConverter:
             if options.get("contrast", False):
                 sub_img = MangaConverter.adjust_contrast(
                     sub_img, factor=options.get("contrast_factor", 1.2))
-            if largura_alvo > 0 and altura_alvo > 0:
-                sub_img = MangaConverter.resize_image(
-                    sub_img, options.get("resize_mode", "Keep"), largura_alvo, altura_alvo)
-
             sub_base = f"{base_path}_{indice}" if len(imagens) > 1 else base_path
-            eh_webtoon = (
-                not is_cover and largura_alvo > 0
-                and (sub_img.height / float(sub_img.width)) > WEBTOON_ASPECT_RATIO_THRESHOLD
-            )
-            if not eh_webtoon:
-                destino = f"{sub_base}_opt.jpg"
-                sub_img.convert("RGB").save(
-                    destino, format="JPEG", quality=qualidade, optimize=True)
-                caminhos.append(destino)
-            else:
-                # Webtoon: fatia a tira longa em pedaços na proporção da tela.
-                altura_pedaco = max(1, int(sub_img.width * (altura_alvo / float(largura_alvo))))
+
+            if eh_manhwa:
+                # Largura: original, no máximo a do aparelho (sem ampliar).
+                if largura_alvo > 0 and sub_img.width > largura_alvo:
+                    nova_altura = max(1, round(sub_img.height * largura_alvo / sub_img.width))
+                    sub_img = sub_img.resize(
+                        (largura_alvo, nova_altura), Image.Resampling.LANCZOS)
+                # Fatia em partes de proporção legível (1,5 a 2,5 x largura),
+                # partição exata: sem sobreposição, sem buraco, sem corte.
+                proporcao_tela = (altura_alvo / float(largura_alvo)
+                                  if largura_alvo > 0 and altura_alvo > 0 else 2.0)
+                proporcao_fatia = min(2.5, max(1.5, proporcao_tela))
+                altura_pedaco = max(1, int(round(sub_img.width * proporcao_fatia)))
+                qualidade_manhwa = max(qualidade, 90)
                 total = (sub_img.height + altura_pedaco - 1) // altura_pedaco
                 for parte in range(total):
                     topo = parte * altura_pedaco
                     pedaco = sub_img.crop(
-                        (0, topo, sub_img.width, min(topo + altura_pedaco, sub_img.height)))
-                    destino = f"{sub_base}_part{parte}.jpg"
+                        (0, topo, sub_img.width,
+                         min(topo + altura_pedaco, sub_img.height)))
+                    destino = (f"{sub_base}_part{parte}.jpg" if total > 1
+                               else f"{sub_base}_opt.jpg")
                     pedaco.convert("RGB").save(
-                        destino, format="JPEG", quality=qualidade, optimize=True)
+                        destino, format="JPEG", quality=qualidade_manhwa,
+                        optimize=True)
                     caminhos.append(destino)
+                continue
+
+            if largura_alvo > 0 and altura_alvo > 0:
+                sub_img = MangaConverter.resize_image(
+                    sub_img, options.get("resize_mode", "Keep"),
+                    largura_alvo, altura_alvo)
+            destino = f"{sub_base}_opt.jpg"
+            sub_img.convert("RGB").save(
+                destino, format="JPEG", quality=qualidade, optimize=True)
+            caminhos.append(destino)
         return caminhos
 
     @staticmethod
@@ -245,12 +307,21 @@ class MangaConverter:
         capa_abs = (os.path.abspath(cover_source)
                     if cover_source and os.path.exists(cover_source) else None)
         for folder in folders:
-            tarefas = []
-            for nome in MangaConverter._listar_paginas(folder):
-                caminho = os.path.join(folder, nome)
-                if capa_abs and os.path.abspath(caminho) == capa_abs:
-                    continue  # a capa não entra de novo como página comum
-                tarefas.append((caminho, fmt, options, False))
+            nomes = [n for n in MangaConverter._listar_paginas(folder)
+                     if not (capa_abs and os.path.abspath(
+                         os.path.join(folder, n)) == capa_abs)]
+            # Detecta o tipo pelo capítulo inteiro antes de processar.
+            dimensoes = []
+            for nome in nomes:
+                try:
+                    with Image.open(os.path.join(folder, nome)) as aberta:
+                        dimensoes.append(aberta.size)
+                except Exception:
+                    pass  # página inválida é descartada no processamento
+            opcoes_capitulo = dict(options or {})
+            opcoes_capitulo["_tipo_detectado"] = tipo_efetivo(options, dimensoes)
+            tarefas = [(os.path.join(folder, nome), fmt, opcoes_capitulo, False)
+                       for nome in nomes]
             caminhos = []
             for gerados in MangaConverter._processar_em_paralelo(tarefas):
                 caminhos.extend(gerados)
@@ -289,7 +360,8 @@ class MangaConverter:
                 "language_iso": metadata.get("idioma", "pt"),
                 "format": Format.WEB_COMIC,
                 "black_white": YesNo.YES if options.get("grayscale") else YesNo.NO,
-                "manga": Manga.YES,
+                "manga": (Manga.NO if tipo_efetivo(options) == "Manhwa"
+                          else Manga.YES),
             }
             # Só preenche o que é conhecido, para não gravar campo vazio/errado.
             if metadata.get("volume") is not None:
@@ -330,7 +402,12 @@ class MangaConverter:
                 # Converte a imagem para PDF em memória, sem sujar a pasta atual.
                 buffer = BytesIO()
                 with Image.open(caminho_img) as img:
-                    img.convert("RGB").save(buffer, format="PDF")
+                    # DPI proporcional à largura: a página do PDF mantém a
+                    # proporção exata da imagem (tira longa vira página
+                    # alta, nunca cortada nem esmagada).
+                    dpi = max(72.0, img.width / 7.5)
+                    img.convert("RGB").save(buffer, format="PDF",
+                                            resolution=dpi)
                 buffer.seek(0)
                 writer.append(buffer)
 
@@ -413,8 +490,22 @@ class MangaConverter:
                     if capa_abs and os.path.abspath(caminho) == capa_abs:
                         continue
                     tarefas.append((caminho, nome_capitulo))
+            dimensoes = []
+            for caminho, _cap in tarefas:
+                try:
+                    with Image.open(caminho) as aberta:
+                        dimensoes.append(aberta.size)
+                except Exception:
+                    pass
+            opcoes_epub = dict(options)
+            opcoes_epub["_tipo_detectado"] = tipo_efetivo(options, dimensoes)
+            if opcoes_epub["_tipo_detectado"] == "Manhwa":
+                # Leitura vertical é sempre esquerda->direita, de cima p/ baixo.
+                rtl = False
+                direcao = "ltr"
+                modo_escrita = "horizontal-lr"
             trabalhos = [
-                (caminho, ".epub", options, not paginas and indice == 0)
+                (caminho, ".epub", opcoes_epub, False)  # 1ª página não é capa: manhwa não pode ser cortado
                 for indice, (caminho, _cap) in enumerate(tarefas)
             ]
             resultados = MangaConverter._processar_em_paralelo(trabalhos)

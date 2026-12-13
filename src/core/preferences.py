@@ -30,6 +30,7 @@ PADROES = {
     "qualidade": 85,
     "pagina_dupla": "Rotacionar",
     "resize": "Keep",
+    "tipo_leitura": "Automático",
     "pasta_saida": DEFAULT_DOWNLOAD_DIR,
     "autor": "",
     "genero": "",
@@ -39,6 +40,7 @@ PADROES = {
 _FORMATOS = ("epub", "pdf", "cbz")
 _PAGINA_DUPLA = ("Dividir", "Rotacionar", "Manter")
 _RESIZE = ("Keep", "Stretch", "Zoom")
+_TIPO_LEITURA = ("Automático", "Mangá", "Manhwa")
 
 
 def caminho_preferencias():
@@ -59,6 +61,8 @@ def _validar(bruto):
         prefs["pagina_dupla"] = bruto["pagina_dupla"]
     if bruto.get("resize") in _RESIZE:
         prefs["resize"] = bruto["resize"]
+    if bruto.get("tipo_leitura") in _TIPO_LEITURA:
+        prefs["tipo_leitura"] = bruto["tipo_leitura"]
     for chave in ("rtl", "autocrop", "grayscale"):
         if isinstance(bruto.get(chave), bool):
             prefs[chave] = bruto[chave]

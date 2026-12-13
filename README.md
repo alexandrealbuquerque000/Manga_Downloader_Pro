@@ -27,7 +27,7 @@ o `Manga_Downloader_Pro.exe`. **Não precisa instalar Python nem nada.**
 | ⬇️ **Download conferido** | Cada página é validada como imagem de verdade, com retry; o status diz exatamente o que aconteceu (veja a tabela abaixo) |
 | ⏸️ **Cancelar e retomar** | Botão Cancelar para com segurança entre páginas/capítulos; o manifesto guarda o progresso e a retomada não rebaixa o que já veio |
 | 🔗 **Links validados** | Só http/https, sem senha embutida na URL, duplicados removidos e aviso de quantas linhas foram ignoradas |
-| 🖼️ **Processamento de imagem** | Auto-crop de bordas, página dupla (dividir/rotacionar/manter, ordem RTL), fatiamento de webtoon, resize Keep/Stretch/Zoom, tons de cinza, contraste e qualidade — em paralelo, sem mudar a ordem das páginas |
+| 🖼️ **Processamento de imagem** | **Tipo de leitura Automático/Mangá/Manhwa** (manhwa/webtoon detectado pela proporção, sem corte e sem perder resolução, fatiado em partes legíveis em PDF/CBZ/EPUB), auto-crop, página dupla e resize Keep/Stretch/Zoom no mangá comum, tons de cinza, contraste e qualidade — em paralelo, sem mudar a ordem das páginas |
 | 📁 **Volumes e capas** | Agrupe capítulos em volumes, atribua capa e gere nomes padronizados (`Serie - Vol 01 Cap 001.cbz`) |
 | 🏷️ **Metadados** | `ComicInfo.xml` completo (série, volume, número, idioma, preto-e-branco) mais autor, gênero e ano opcionais em CBZ, PDF e EPUB |
 | 📂 **Conversão local** | Transforme pastas de imagens já baixadas em EPUB/PDF/CBZ sem baixar nada de novo |

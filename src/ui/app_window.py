@@ -1,8 +1,9 @@
 """Janela principal do Manga_Downloader_Pro (CustomTkinter).
 
-Redesenho visual da v1.2.0: tema próprio (``src/ui/theme.py``) com
-cabeçalho da marca e versão, cartões de seção com cantos arredondados,
-hierarquia clara de botões (primário violeta, secundário com borda,
+Redesenho visual da v1.3.0: identidade ameixa/coral/menta
+(``src/ui/theme.py``), cabeçalho com faixa da marca, seletor de tipo
+de leitura em destaque (Automático/Mangá/Manhwa), cartões de seção
+com cantos arredondados, hierarquia clara de botões (primário coral,
 perigo em contorno vermelho), lista de capítulos em linhas-cartão com
 status em pílula colorida por significado e rodapé com progresso,
 resumo e ações principais.
@@ -165,19 +166,19 @@ class MangaApp(ctk.CTk):
                        padx=theme.ESPACO, pady=(theme.ESPACO, 4))
         cabecalho.grid_columnconfigure(1, weight=1)
 
-        # Selo da marca: quadrado arredondado violeta com a inicial.
-        ctk.CTkLabel(cabecalho, text="M", width=46, height=46,
-                     corner_radius=13, fg_color=theme.ACENTO,
+        # Selo da marca: quadrado arredondado coral com a inicial.
+        ctk.CTkLabel(cabecalho, text="M", width=56, height=56,
+                     corner_radius=16, fg_color=theme.ACENTO,
                      text_color=theme.ACENTO_TEXTO,
-                     font=(theme.FONTE, 22, "bold")).grid(
+                     font=(theme.FONTE, 26, "bold")).grid(
             row=0, column=0, rowspan=2, padx=(0, theme.ESPACO))
         ctk.CTkLabel(cabecalho, text=APP_TITLE, font=theme.FONTE_TITULO,
                      text_color=theme.TEXTO).grid(
             row=0, column=1, sticky="sw")
         ctk.CTkLabel(
             cabecalho,
-            text="Baixe capítulos e converta para EPUB, PDF e CBZ — "
-                 "otimizados para o seu aparelho.",
+            text="Mangá e manhwa/webtoon sem corte e sem perder resolução — "
+                 "EPUB, PDF e CBZ para o seu aparelho.",
             font=theme.FONTE_SUBTITULO,
             text_color=theme.TEXTO_SUAVE).grid(row=1, column=1, sticky="nw")
         ctk.CTkLabel(cabecalho, text=f"v{APP_VERSION}", width=64, height=28,
@@ -226,6 +227,20 @@ class MangaApp(ctk.CTk):
             cartao, ["epub", "pdf", "cbz"],
             lambda _v: self._salvar_preferencias())
         self.combo_fmt.pack(fill="x", padx=theme.ESPACO, pady=(2, 6))
+
+        self._titulo_secao(
+            cartao, "Tipo de leitura",
+            "Automático detecta manhwa/webtoon pela proporção e nunca "
+            "corta a tira longa.")
+        self.var_tipo_leitura = ctk.StringVar(value="Automático")
+        self.seg_tipo_leitura = self._segmentado(
+            cartao, ["Automático", "Mangá", "Manhwa"], self.var_tipo_leitura)
+        self.seg_tipo_leitura.pack(fill="x", padx=theme.ESPACO, pady=(2, 6))
+        self.lbl_tipo_leitura = ctk.CTkLabel(
+            cartao, text="Detecção automática por capítulo.",
+            font=theme.FONTE_PEQUENA, text_color=theme.CIANO,
+            wraplength=300, justify="left")
+        self.lbl_tipo_leitura.pack(anchor="w", padx=theme.ESPACO, pady=(0, 6))
 
         self._titulo_secao(cartao, "Página dupla")
         self.var_double_page = ctk.StringVar(value="Rotacionar")
@@ -481,6 +496,7 @@ class MangaApp(ctk.CTk):
             self.var_gray.set(prefs["grayscale"])
             self.var_double_page.set(prefs["pagina_dupla"])
             self.var_resize_mode.set(prefs["resize"])
+            self.var_tipo_leitura.set(prefs.get("tipo_leitura", "Automático"))
             self.slider_contrast.set(prefs["contraste"])
             self.lbl_contrast_val.configure(text=f"{prefs['contraste']:.1f}")
             self.slider_qual.set(prefs["qualidade"])
@@ -493,8 +509,21 @@ class MangaApp(ctk.CTk):
         self.entry_saida.insert(0, self.base_dir)
         # Salva ao alterar qualquer ajuste visual (sem links, sem senhas).
         for variavel in (self.var_rtl, self.var_autocrop, self.var_gray,
-                         self.var_double_page, self.var_resize_mode):
+                         self.var_double_page, self.var_resize_mode,
+                         self.var_tipo_leitura):
             variavel.trace_add("write", lambda *_a: self._salvar_preferencias())
+
+    def _atualizar_texto_tipo(self):
+        """Explica em uma linha o que o tipo de leitura escolhido faz."""
+        textos = {
+            "Automático": "Detecção automática por capítulo.",
+            "Mangá": "Página comum: página dupla, auto-crop e resize valem.",
+            "Manhwa": "Tira vertical: sem corte, resolução preservada, "
+                      "fatiada em partes legíveis.",
+        }
+        if getattr(self, "lbl_tipo_leitura", None) is not None:
+            self.lbl_tipo_leitura.configure(
+                text=textos.get(self.var_tipo_leitura.get(), textos["Automático"]))
 
     def _coletar_preferencias(self):
         """Foto atual da interface, só com o que pode ser persistido."""
@@ -510,6 +539,7 @@ class MangaApp(ctk.CTk):
             "qualidade": int(self.slider_qual.get()),
             "pagina_dupla": self.var_double_page.get(),
             "resize": self.var_resize_mode.get(),
+            "tipo_leitura": self.var_tipo_leitura.get(),
             "pasta_saida": self.entry_saida.get().strip() or self.base_dir,
             "autor": self.entry_autor.get().strip(),
             "genero": self.entry_genero.get().strip(),
@@ -518,6 +548,7 @@ class MangaApp(ctk.CTk):
 
     def _salvar_preferencias(self):
         """Grava as preferências (atômico); chamado ao alterar e ao fechar."""
+        self._atualizar_texto_tipo()
         if not getattr(self, "_pronto", False):
             return
         self.preferencias = self._coletar_preferencias()
@@ -630,6 +661,7 @@ class MangaApp(ctk.CTk):
             "double_page_mode": self.var_double_page.get(),
             "quality": int(self.slider_qual.get()),
             "resize_mode": self.var_resize_mode.get(),
+            "tipo_leitura": self.var_tipo_leitura.get(),
         }
 
     # ------------------------------------------------------------------

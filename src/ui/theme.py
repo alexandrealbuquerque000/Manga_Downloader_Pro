@@ -1,8 +1,8 @@
-"""Tema visual do Manga_Downloader_Pro (v1.2.0).
+"""Tema visual do Manga_Downloader_Pro (v1.3.0).
 
 Paleta, tipografia e hierarquia de botões num lugar só, para a janela
-inteira falar a mesma língua visual: fundo azul-marinho profundo,
-superfícies em camadas, acento violeta/ciano e cores semânticas de
+inteira falar a mesma língua visual: fundo ameixa profundo,
+superfícies em camadas, acento coral/menta e cores semânticas de
 status (pronto verde, incompleto âmbar, cancelado cinza, trabalhando
 no acento). Nada aqui depende de display: os testes conferem as
 constantes e o mapeamento de status sem abrir janela.
@@ -11,19 +11,19 @@ constantes e o mapeamento de status sem abrir janela.
 # ----------------------------------------------------------------------
 # Paleta (tema escuro próprio, não o padrão do CustomTkinter)
 # ----------------------------------------------------------------------
-FUNDO = "#0B1220"            # fundo geral da janela
-SUPERFICIE = "#111A2E"       # cartões e barra lateral
-SUPERFICIE_2 = "#182540"     # campos, linhas e superfícies elevadas
-SUPERFICIE_3 = "#1F3054"     # hover/realce sobre a superfície 2
-BORDA = "#263A63"            # contorno sutil dos cartões e campos
-TEXTO = "#E6EDF7"            # texto principal
-TEXTO_SUAVE = "#9FB0C9"      # texto secundário/legendas
-TEXTO_FRACO = "#6B7D9E"      # placeholders e estados desabilitados
+FUNDO = "#171019"            # fundo geral da janela
+SUPERFICIE = "#221826"       # cartões e barra lateral
+SUPERFICIE_2 = "#2E2136"     # campos, linhas e superfícies elevadas
+SUPERFICIE_3 = "#3B2B47"     # hover/realce sobre a superfície 2
+BORDA = "#4A3757"            # contorno sutil dos cartões e campos
+TEXTO = "#FBF3EC"            # texto principal
+TEXTO_SUAVE = "#CDBBD6"      # texto secundário/legendas
+TEXTO_FRACO = "#9A84A8"      # placeholders e estados desabilitados
 
-ACENTO = "#7C5CFC"           # violeta da marca (ação primária)
-ACENTO_HOVER = "#6A4AE0"
+ACENTO = "#FF6B4A"           # violeta da marca (ação primária)
+ACENTO_HOVER = "#F0522E"
 ACENTO_TEXTO = "#FFFFFF"
-CIANO = "#2DD4BF"            # acento secundário (títulos de seção)
+CIANO = "#3EDBB5"            # acento secundário (títulos de seção)
 
 SUCESSO = "#34D399"          # capítulo pronto
 SUCESSO_FUNDO = "#0E2E25"
@@ -32,15 +32,15 @@ ALERTA_FUNDO = "#33270A"
 ERRO = "#F87171"             # erro/cancelar
 ERRO_FUNDO = "#3A1620"
 NEUTRO = "#94A3B8"           # cancelado/aguardando
-NEUTRO_FUNDO = "#1B2740"
+NEUTRO_FUNDO = "#2A1F33"
 TRABALHANDO = "#38BDF8"      # baixando/convertendo
-TRABALHANDO_FUNDO = "#0C2A3D"
+TRABALHANDO_FUNDO = "#12332B"
 
 # ----------------------------------------------------------------------
 # Tipografia hierárquica (Segoe UI no Windows; o sistema substitui fora)
 # ----------------------------------------------------------------------
 FONTE = "Segoe UI"
-FONTE_TITULO = (FONTE, 20, "bold")
+FONTE_TITULO = (FONTE, 23, "bold")
 FONTE_SUBTITULO = (FONTE, 11)
 FONTE_SECAO = (FONTE, 12, "bold")
 FONTE_ROTULO = (FONTE, 11, "bold")
@@ -50,10 +50,10 @@ FONTE_BOTAO = (FONTE, 12, "bold")
 FONTE_BOTAO_GRANDE = (FONTE, 13, "bold")
 
 # Raios e espaçamentos consistentes em toda a janela.
-RAIO_CARTAO = 14
-RAIO_CONTROLE = 9
+RAIO_CARTAO = 18
+RAIO_CONTROLE = 11
 RAIO_PILULA = 999
-ESPACO = 12
+ESPACO = 14
 ESPACO_PEQUENO = 6
 
 
@@ -61,7 +61,7 @@ def estilo_botao(tipo="secundario"):
     """Cores de botão por hierarquia: primário, secundário ou perigo.
 
     Devolve um dicionário pronto para ``CTkButton(**estilo)``: o primário
-    é o violeta da marca, o secundário é superfície com borda e o perigo
+    é o coral da marca, o secundário é superfície com borda e o perigo
     é contorno vermelho discreto (só ganha fundo no hover).
     """
     if tipo == "primario":
