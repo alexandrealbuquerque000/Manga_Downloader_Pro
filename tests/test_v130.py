@@ -135,8 +135,8 @@ def test_epub_manhwa_ltr_e_resolucao(tmp_path):
 def test_versao_130():
     from src.core.config import APP_VERSION
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    assert APP_VERSION == "1.3.0"
+    assert APP_VERSION == "1.4.0"
     with open(os.path.join(raiz, "pyproject.toml"), encoding="utf-8") as f:
-        assert 'version = "1.3.0"' in f.read()
+        assert 'version = "1.4.0"' in f.read()
     with open(os.path.join(raiz, "CHANGELOG.md"), encoding="utf-8") as f:
         assert "## [1.3.0]" in f.read()

@@ -120,7 +120,7 @@ def test_cancelamento_no_meio_reporta_e_nao_gera_final(monkeypatch, tmp_path):
     urls = [f"https://exemplo.com/{i}.jpg" for i in range(1, 4)]
     monkeypatch.setattr(engine, "_extrair_urls_imagens", lambda item: urls)
 
-    def salvar(url, path, referer=None):
+    def salvar(url, path, referer=None, **_kw):
         if Path(path).name == "0001.jpg":
             Path(path).write_bytes(_bytes_imagem())
             evento.set()  # usuário clica em Cancelar após a 1ª página
@@ -158,7 +158,7 @@ def test_retomada_reaproveita_manifesto_sem_rebaixar(monkeypatch, tmp_path):
 
     baixadas = []
 
-    def salvar(url, path, referer=None):
+    def salvar(url, path, referer=None, **_kw):
         baixadas.append(url)
         Path(path).write_bytes(_bytes_imagem())
         return True
@@ -202,7 +202,7 @@ def test_abrir_pasta_linux_sem_shell(monkeypatch, tmp_path):
     monkeypatch.setattr(modulo_paths.sys, "platform", "linux")
     monkeypatch.setattr(
         modulo_paths.subprocess, "run",
-        lambda args, check: chamadas.append((args, check)))
+        lambda args, check, timeout=None: chamadas.append((args, check)))
     destino = tmp_path / "pasta com espaços"
     assert modulo_paths.abrir_pasta(destino)
     assert destino.is_dir()  # cria se não existir

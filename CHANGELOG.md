@@ -7,6 +7,32 @@ Windows anexado.
 
 ## [Não publicado]
 
+## [1.4.0] - 2026-12-24
+
+### Corrigido
+- **PDF manhwa uniforme e sem gaps no iPad:** o livro inteiro vira uma
+  tira contínua de largura canônica única, fatiada em páginas iguais
+  (diferença ≤1px, soma exata, sem sobra curta), proporção da tela do
+  aparelho, imagem preenchendo 100% da página e rolagem contínua
+  (/OneColumn). JPEG embutido sem re-encodar. CBZ/EPUB no mesmo
+  pipeline, com ComicInfo e viewport uniformes.
+- Extração de páginas (mangaorbit, srcset, lazy-load), limpeza que
+  perdia tiras webtoon, imagem truncada aceita como pronta, manifesto
+  adulterado, conversão falha reportada como pronta e página obsoleta
+  no arquivo final.
+- Validação de sites.json, preferências, links e número de capítulo;
+  download em fluxo com teto de memória e retry só no que pode melhorar.
+
+### Adicionado
+- Estimativa de tempo restante, progresso por página e retomada que
+  remapeia páginas pela URL quando o site muda.
+- Interface refinada: cabeçalho com estado, progresso animado,
+  capítulos com contador, foco/hover e layout responsivo.
+
+### Testes
+- Suíte ampliada para 131 testes, incluindo regressão do PDF manhwa
+  uniforme/sem gap.
+
 ## [1.3.0] - 2026-12-12
 
 ### Corrigido

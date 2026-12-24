@@ -17,8 +17,10 @@ def get_config_path(config_filename="sites.json"):
 
     Ordem de procura: ao lado do executável (permite editar o sites.json sem
     recompilar), dentro do pacote do PyInstaller (cópia embutida) e na raiz
-    do projeto (execução pelo código-fonte).
+    do projeto (execução pelo código-fonte). Só o nome do arquivo é usado:
+    um caminho com pastas (``../outro.json``) nunca escapa dessas pastas.
     """
+    config_filename = os.path.basename(str(config_filename)) or CONFIG_FILENAME
     candidatos = [os.path.join(get_root_dir(), config_filename)]
     pacote = getattr(sys, "_MEIPASS", None)
     if pacote:
@@ -32,7 +34,7 @@ def get_config_path(config_filename="sites.json"):
 
 # Janela e pastas padrão.
 APP_TITLE = "Manga Downloader Pro"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 APP_GEOMETRY = "1180x800"
 APP_MIN_SIZE = (1020, 680)
 DEFAULT_DOWNLOAD_DIR = "Downloads_Manga"

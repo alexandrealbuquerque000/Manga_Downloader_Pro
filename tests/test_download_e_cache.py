@@ -61,15 +61,35 @@ def test_manifesto_completo_confere_e_incompleto_nao(tmp_path):
 
 
 class _RespostaFalsa:
-    """Resposta HTTP mínima para simular sucesso/erro sem rede."""
+    """Resposta HTTP mínima para simular sucesso/erro sem rede.
 
-    def __init__(self, conteudo=b"", status=200):
+    Imita a parte da resposta do requests que o motor usa: fluxo de
+    pedaços (iter_content), cabeçalhos, contexto e fechamento.
+    """
+
+    def __init__(self, conteudo=b"", status=200, headers=None):
         self.content = conteudo
         self.status_code = status
+        self.headers = headers or {}
+        self.fechada = False
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise requests.HTTPError(f"HTTP {self.status_code}")
+            raise requests.HTTPError(f"HTTP {self.status_code}", response=self)
+
+    def iter_content(self, chunk_size=8192):
+        for inicio in range(0, len(self.content), chunk_size):
+            yield self.content[inicio:inicio + chunk_size]
+
+    def close(self):
+        self.fechada = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+        return False
 
 
 def _engine_com_respostas(monkeypatch, tmp_path, respostas):
@@ -133,7 +153,7 @@ def test_fila_reporta_capitulo_incompleto(monkeypatch, tmp_path):
     monkeypatch.setattr(engine, "_extrair_urls_imagens", lambda item: urls)
     monkeypatch.setattr(
         engine, "_save_image_file",
-        lambda url, path, referer=None: (
+        lambda url, path, referer=None, **_kw: (
             Path(path).write_bytes(_bytes_imagem()) or True)
         if url.endswith("1.jpg") else False)
 
@@ -147,9 +167,13 @@ def test_fila_reporta_capitulo_incompleto(monkeypatch, tmp_path):
         fila, str(tmp_path), "cbz",
         lambda idx, msg, prog: status.append(msg), "Serie Teste", {})
 
-    assert resumo == {"capitulos": 1, "completos": 0,
-                      "incompletos": 1, "cancelados": 0,
-                      "paginas_removidas": 0}
+    assert resumo["capitulos"] == 1
+    assert resumo["completos"] == 0
+    assert resumo["incompletos"] == 1
+    assert resumo["cancelados"] == 0
+    assert resumo["paginas_removidas"] == 0
+    assert resumo["arquivos_gerados"] == 1  # converteu o que tinha
+    assert resumo["conversoes_falhas"] == 0
     assert "Incompleto (1/2)" in status
     manifesto = json.loads(
         (tmp_path / "Serie Teste" / "Cap_001" / MANIFEST_FILENAME)
